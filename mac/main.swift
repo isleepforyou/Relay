@@ -224,6 +224,12 @@ final class SettingsWindow: NSWindow {
 
 @MainActor
 final class App: NSObject, NSApplicationDelegate {
+    let autoItem = NSMenuItem(title:"Automatic Updates",action:#selector(App.toggleUpdates),keyEquivalent:"")
+    let checkItem = NSMenuItem(title:"Check for Updates…",action:#selector(App.checkNow),keyEquivalent:"")
+    var updateTimer: Timer?
+    var pendingUpdate: Release.Package?
+    var checking = false
+    var installing = false
     let window = SettingsWindow(contentRect:NSRect(x:0,y:0,width:480,height:372),styleMask:[.titled,.closable],backing:.buffered,defer:false)
     let login = NSButton(checkboxWithTitle:"Open in background at login",target:nil,action:nil)
     let api = NSSecureTextField()
@@ -291,6 +297,8 @@ final class App: NSObject, NSApplicationDelegate {
             }
             return
         }
+        configureUpdates(menu)
+        NotificationCenter.default.addObserver(self,selector:#selector(settingsClosing),name:NSWindow.willCloseNotification,object:window)
         do {
             key = try Vault.load().first ?? ""
             api.stringValue = key
@@ -305,6 +313,9 @@ final class App: NSObject, NSApplicationDelegate {
             return
         }
         show()
+    }
+    @objc func settingsClosing() {
+        DispatchQueue.main.async { [weak self] in self?.installIfIdle() }
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         show()
@@ -379,6 +390,7 @@ final class App: NSObject, NSApplicationDelegate {
         ready()
         window.orderOut(nil)
         NSApp.hide(nil)
+        installIfIdle()
     }
     func listen() -> Bool {
         if monitor == nil {
@@ -404,6 +416,7 @@ final class App: NSObject, NSApplicationDelegate {
         active = false
         busy = false
         ready()
+        DispatchQueue.main.async { [weak self] in self?.installIfIdle() }
     }
     @objc func quit() { cancel(); NSApp.terminate(nil) }
     func warn(_ message:String) { cancel(); status.stringValue = message; show() }
@@ -413,7 +426,7 @@ final class App: NSObject, NSApplicationDelegate {
         return element
     }
     func toggle() {
-        guard !busy else { return }
+        guard !busy && !installing else { return }
         if active { stop(); return }
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, pid != ProcessInfo.processInfo.processIdentifier else { return }
         target = pid
@@ -538,7 +551,11 @@ func checkShortcuts() {
 @main
 enum RelayMain {
     @MainActor static func main() {
-        if CommandLine.arguments.contains("--check") { checkShortcuts(); return }
+        if CommandLine.arguments.contains("--check") { checkShortcuts(); try! Release.test(); return }
+        if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--verify-update" {
+            try! Release.verifyPublished(URL(fileURLWithPath:CommandLine.arguments[2]))
+            return
+        }
         let app = NSApplication.shared
         let delegate = App()
         app.delegate = delegate

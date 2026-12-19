@@ -18,7 +18,7 @@ function Get-RelayAssets {
     $release = Invoke-RestMethod "$repo/releases/latest" -Headers $headers
     if ($release.tag_name -cne $Tag -or $release.draft -or $release.prerelease) { throw 'Expected tag is not the latest stable release.' }
     $headers.Accept = 'application/octet-stream'
-    foreach ($name in 'Relay.exe','SHA256SUMS.txt') {
+    foreach ($name in 'Relay.exe','Relay.exe.sig','SHA256SUMS.txt') {
         $asset = $release.assets | Where-Object name -ceq $name
         if (!$asset -or $asset.id -notmatch '^\d+$') { throw "Missing asset $name" }
         Invoke-WebRequest "$repo/releases/assets/$($asset.id)" -Headers $headers -OutFile (Join-Path $stage $name)
@@ -28,6 +28,16 @@ Get-RelayAssets
 $source = Join-Path $stage 'Relay.exe'
 $hash = (Get-FileHash $source).Hash
 if ((Get-Content (Join-Path $stage 'SHA256SUMS.txt')) -notcontains "$hash  Relay.exe") { throw 'Checksum mismatch.' }
+$verifier = [Security.Cryptography.ECDsa]::Create()
+try {
+    $key = [Convert]::FromBase64String((Get-Content (Join-Path $PSScriptRoot 'mac/update-public.der.b64') -Raw))
+    $read = 0
+    $verifier.ImportSubjectPublicKeyInfo($key,[ref]$read)
+    $sig = [IO.File]::ReadAllBytes("$source.sig")
+    if (!$verifier.VerifyData([IO.File]::ReadAllBytes($source),$sig,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.DSASignatureFormat]::Rfc3279DerSequence)) {
+        throw 'Invalid Relay signature. Installation stopped.'
+    }
+} finally { $verifier.Dispose() }
 if (!('RelayWindow' -as [type])) {
     Add-Type @"
 using System;

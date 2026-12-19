@@ -12,27 +12,54 @@ permissions:
 jobs:
   mac:
     runs-on: macos-15
-    timeout-minutes: 12
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
       - name: Build and check Apple silicon app
         shell: bash
+        env:
+          SIGN_APPLE: ${{ github.ref_type == 'tag' && vars.SIGN_APPLE == 'true' }}
+          APPLE_CERT_BASE64: ${{ github.ref_type == 'tag' && secrets.APPLE_CERT_BASE64 || '' }}
+          APPLE_CERT_PASSWORD: ${{ github.ref_type == 'tag' && secrets.APPLE_CERT_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ github.ref_type == 'tag' && secrets.APPLE_TEAM_ID || '' }}
+          APPLE_ID: ${{ github.ref_type == 'tag' && secrets.APPLE_ID || '' }}
+          APPLE_APP_PASSWORD: ${{ github.ref_type == 'tag' && secrets.APPLE_APP_PASSWORD || '' }}
         run: |
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             bash mac/build.sh "${GITHUB_REF_NAME#v}"
           else
             bash mac/build.sh
           fi
+      - name: Check archive signing format using a disposable key
+        if: github.ref_type != 'tag'
+        run: |
+          set -euo pipefail
+          openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$RUNNER_TEMP/test.pem"
+          openssl pkey -in "$RUNNER_TEMP/test.pem" -pubout -outform DER | base64 > "$RUNNER_TEMP/test.b64"
+          export RELAY_RELEASE_P256="$(openssl pkcs8 -topk8 -nocrypt -in "$RUNNER_TEMP/test.pem" -outform DER | base64 | tr -d '\n')"
+          xcrun swift mac/Sign.swift "$RUNNER_TEMP/test.b64"
+          mv outputs/Relay-macOS.zip.sig "$RUNNER_TEMP/test.sig"
+      - name: Sign the update archive
+        if: github.ref_type == 'tag'
+        env:
+          RELAY_RELEASE_P256: ${{ secrets.RELAY_RELEASE_P256 }}
+        run: xcrun swift mac/Sign.swift
+      - name: Exercise signed update installation on a disposable copy
+        if: github.ref_type == 'tag'
+        run: outputs/Relay.app/Contents/MacOS/Relay --verify-update outputs/Relay-macOS.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: mac
-          path: outputs/Relay-macOS.zip
+          path: outputs/Relay-macOS.zip*
           retention-days: 2
           if-no-files-found: error
 
   windows:
+    permissions:
+      contents: read
+      id-token: write
     runs-on: windows-2022
     timeout-minutes: 10
     steps:
@@ -42,6 +69,28 @@ jobs:
       - name: Test and build Windows app
         shell: pwsh
         run: ./build.ps1
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906
+        if: github.ref_type == 'tag' && vars.SIGN_WINDOWS == 'true'
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82
+        if: github.ref_type == 'tag' && vars.SIGN_WINDOWS == 'true'
+        with:
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\outputs\Relay.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Check Authenticode and package the signed app
+        if: github.ref_type == 'tag' && vars.SIGN_WINDOWS == 'true'
+        shell: pwsh
+        run: |
+          if ((Get-AuthenticodeSignature outputs/Relay.exe).Status -ne 'Valid') { throw 'Signature not trusted' }
+          Compress-Archive -Path outputs/Relay.exe,outputs/Relay.cs,outputs/Setup.md -DestinationPath outputs/Relay-Windows.zip -Force
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: windows
@@ -63,16 +112,25 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           merge-multiple: true
+      - name: Sign Windows downloads
+        env:
+          RELAY_RELEASE_P256: ${{ secrets.RELAY_RELEASE_P256 }}
+        run: |
+          set -euo pipefail
+          test -s Relay-macOS.zip.sig
+          for file in Relay.exe Relay-Windows.zip; do
+            openssl dgst -sha256 -sign <(printf %s "$RELAY_RELEASE_P256" | base64 -d) -keyform DER -out "$file.sig" "$file"
+          done
       - name: Publish desktop apps
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum Relay.exe Relay-Windows.zip Relay-macOS.zip > SHA256SUMS.txt
           cat > notes.md <<'EOF'
-          **Windows x64** · Download Relay.exe or the Windows ZIP. Tap Right Ctrl to start and again to stop. Unsigned, requires .NET Framework 4.8.
+          **Windows x64** · Download Relay.exe or the Windows ZIP. Tap Right Ctrl to start and again to stop. Requires .NET Framework 4.8.
 
-          **Mac** · Unzip Relay-macOS.zip and drag Relay.app into Applications. For macOS 13+ on Apple silicon. Ad hoc signed, not notarized. Allow Accessibility and Microphone. Tap Right Option to dictate.
+          **Mac** · Unzip Relay-macOS.zip and drag Relay.app into Applications. For macOS 13+ on Apple silicon. Allow Accessibility and Microphone. Tap Right Option to dictate.
 
-          The Mac app now listens only for modifier changes when idle and reuses audio conversion memory. Both platforms use a lighter audio packet encoder. Existing shortcuts and settings are unchanged.
+          Relay checks for signed Mac updates at startup and daily. Use the menu to check manually or turn off automatic updates. Each .sig is a Relay release signature, separate from operating system trust.
           EOF
-          gh release create "$GITHUB_REF_NAME" Relay.exe Relay-Windows.zip Relay-macOS.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --title "Relay $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
+          gh release create "$GITHUB_REF_NAME" Relay.exe Relay-Windows.zip Relay-macOS.zip *.sig SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --title "Relay $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
