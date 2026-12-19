@@ -134,3 +134,22 @@ jobs:
           Relay checks for signed Mac updates at startup and daily. Use the menu to check manually or turn off automatic updates. Each .sig is a Relay release signature, separate from operating system trust.
           EOF
           gh release create "$GITHUB_REF_NAME" Relay.exe Relay-Windows.zip Relay-macOS.zip *.sig SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --title "Relay $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
+
+  verify-download:
+    needs: release
+    runs-on: macos-15
+    timeout-minutes: 6
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: mac
+      - name: Exercise the public release feed using the original build
+        run: |
+          ditto -x -k Relay-macOS.zip .
+          for delay in 0 10 25 45; do
+            sleep "$delay"
+            if Relay.app/Contents/MacOS/Relay --verify-feed; then exit 0; fi
+          done
+          exit 1

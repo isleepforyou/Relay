@@ -551,6 +551,20 @@ func checkShortcuts() {
 @main
 enum RelayMain {
     @MainActor static func main() {
+        if CommandLine.arguments.contains("--verify-feed") {
+            Task {
+                do {
+                    guard let package = try await Release.latest(current:"0.0.0"), package.version == Release.installed else {
+                        throw Failure("Unexpected public release")
+                    }
+                    try Release.verifyPackage(package)
+                    print("Verified public release from GitHub")
+                    exit(0)
+                } catch { print(error.localizedDescription); exit(1) }
+            }
+            RunLoop.main.run()
+            exit(1)
+        }
         if CommandLine.arguments.contains("--check") { checkShortcuts(); try! Release.test(); return }
         if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--verify-update" {
             try! Release.verifyPublished(URL(fileURLWithPath:CommandLine.arguments[2]))

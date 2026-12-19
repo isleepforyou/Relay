@@ -11,10 +11,7 @@ $stage = Join-Path $PSScriptRoot "work\release-$Tag"
 New-Item -ItemType Directory -Force $stage | Out-Null
 $repo = 'https://api.github.com/repos/isleepforyou/Relay'
 function Get-RelayAssets {
-    $auth = "protocol=https`nhost=github.com`npath=isleepforyou/Relay.git`n`n" | git -c credential.interactive=false credential fill
-    if ($LASTEXITCODE) { throw 'GitHub sign-in required.' }
-    $token = ($auth | Where-Object { $_.StartsWith('password=') }).Substring(9)
-    $headers = @{Authorization="Bearer $token"; Accept='application/vnd.github+json'}
+    $headers = @{Accept='application/vnd.github+json'}
     $release = Invoke-RestMethod "$repo/releases/latest" -Headers $headers
     if ($release.tag_name -cne $Tag -or $release.draft -or $release.prerelease) { throw 'Expected tag is not the latest stable release.' }
     $headers.Accept = 'application/octet-stream'

@@ -18,6 +18,14 @@ Leave **Open in background at login** checked and click **Save and hide**. Allow
 
 To build on a Mac with Xcode command line tools, run `bash mac/build.sh`. It builds for Apple silicon, checks the signature and runs offline tests.
 
+### Mac updates
+
+Install version 0.8.0 or newer once in /Applications or ~/Applications. Relay checks the public GitHub releases at startup and daily with a battery-friendly scheduling tolerance. No GitHub account or token is required. Use **Check for Updates…** for an immediate check or uncheck **Automatic Updates** in the Relay menu to opt out.
+
+The app downloads newer stable versions only, verifies the detached signature before extraction and waits for dictation and settings to close. It swaps the app in place and relaunches it. If launching fails, Relay attempts to restore the old app. Settings and keys remain outside the bundle. Copy Last clears on restart. macOS can ask to approve app management, Accessibility, Keychain or microphone access again, especially with ad hoc signatures. Install in your own Applications folder if you cannot write to the system folder.
+
+If an update fails, the menu offers a retry. The [release page](https://github.com/isleepforyou/Relay/releases) remains available for manual installation. See [release signing](SIGNING.md) for the differences between Relay verification, notarization and Authenticode.
+
 ### Battery and background use
 
 When idle, the Mac app listens for modifier changes. It checks input counters only on Right Option events to distinguish a tap from a shortcut. It runs no polling loop, opens no microphone and maintains no transcription connection between dictations. Recording uses a reusable conversion buffer. Relay cancels its recording deadline and response timer when their work ends.
@@ -58,7 +66,7 @@ Tap the same shortcut twice per message. Escape and Enter remain untouched. Rele
 
 ## Build from source in PowerShell
 
-To publish a new version, push the tested commit to main, then create and push a new version tag. For example, run `git tag v0.5.1` followed by `git push origin v0.5.1`. GitHub Actions runs the offline checks and builds both desktop apps from that tag. Use a fresh tag for each version.
+To publish a new version, push the tested commit to main, then create and push a new version tag. For example, run `git tag v0.8.1` followed by `git push origin v0.8.1`. GitHub Actions runs the offline checks and builds both desktop apps from that tag. Use a fresh tag for each version.
 
 From the folder containing Relay.cs run
 
@@ -66,6 +74,6 @@ From the folder containing Relay.cs run
 
 ## Upgrading an existing Windows installation
 
-Settings and the API key stay in the current Windows user's encrypted settings file, separate from Relay.exe. The app never needs GitHub credentials. The maintainer runs `.\install-release.ps1 -Tag v0.5.0` (substitute the latest stable tag) on this PC after publishing. The script uses local GitHub sign-in, checks the release checksum, replaces the idle executable, keeps the previous version and verifies startup and unchanged settings. For the first upgrade from v0.2.0, quit from the tray first. Later builds can close automatically when idle. Copy Last is in memory only and clears at restart.
+Settings and the API key stay in the current Windows user's encrypted settings file, separate from Relay.exe. The app never needs GitHub credentials. The maintainer runs `.\install-release.ps1 -Tag v0.8.0` (substitute the latest stable tag) on this PC after publishing. The PowerShell 7 script checks the release signature and checksum, replaces the idle executable, keeps the previous version and verifies startup and unchanged settings. For the first upgrade from v0.2.0, quit from the tray first. Later builds can close automatically when idle. Copy Last is in memory only and clears at restart.
 
 Long dictations stream continuously. Relay looks for a pause after 18 seconds and finalizes a section by 30 seconds, then inserts the combined text when you stop. If a stream fails, Copy Last can recover completed sections. Use the same hotkey to stop early. After 10 minutes Relay ends recording automatically.

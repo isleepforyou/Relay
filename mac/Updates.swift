@@ -99,10 +99,12 @@ enum Release {
     }
     // CI uses the actual signed release and a disposable copy, never the installed app.
     static func verifyPublished(_ archive:URL) throws {
+        try verifyPackage(Package(version:installed,archive:Data(contentsOf:archive),signature:Data(contentsOf:archive.appendingPathExtension("sig"))))
+    }
+    static func verifyPackage(_ pack:Package) throws {
         let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at:dir,withIntermediateDirectories:false)
         defer { try? fm.removeItem(at:dir) }
-        let pack = Package(version:installed,archive:try Data(contentsOf:archive),signature:try Data(contentsOf:archive.appendingPathExtension("sig")))
         let newApp = try unpack(pack,in:dir.resolvingSymlinksInPath())
         let old = dir.appendingPathComponent("Old.app")
         try fm.createDirectory(at:old,withIntermediateDirectories:false)
@@ -126,6 +128,7 @@ extension App {
         scheduleUpdates()
     }
     @objc func toggleUpdates() {
+        guard !installing else { return }
         let enable = !automatic
         UserDefaults.standard.set(!enable,forKey:"disableUpdates")
         autoItem.state = enable ? .on : .off
