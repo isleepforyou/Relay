@@ -62,9 +62,26 @@ class Capture : IDisposable {
  waveInClose(handle);handle=IntPtr.Zero;
  }
 }
+class Segments {
+ public const int LimitSeconds=600;
+ int bytes;
+ public int Pending {get;private set;}
+ public bool Add(int size){
+ bytes+=size;
+ if(bytes<25*32000)return false;
+ Pending++;bytes=0;return true;
+ }
+ public bool End(){
+ if(bytes==0)return false;
+ Pending++;bytes=0;return true;
+ }
+ public void Received(){if(Pending>0)Pending--;}
+}
 class Speech {
+ public const string Endpoint="wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=scribe_v3_live&audio_format=pcm_16000&multilang_mode=true&commit_strategy=manual";
  public BlockingCollection<byte[]> audio=new BlockingCollection<byte[]>();
- public CancellationTokenSource cancel=new CancellationTokenSource(80000);
+ public CancellationTokenSource cancel=new CancellationTokenSource((Segments.LimitSeconds+45)*1000);
+ public List<string> parts=new List<string>();
  public int loud;
  public static int Active(byte[] b){
  int count=0;
@@ -102,23 +119,27 @@ class Speech {
  var ct=cancel.Token;
  using(var socket=new ClientWebSocket()){
  socket.Options.SetRequestHeader("xi-api-key",key);
- var uri=new Uri("wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=scribe_v3_live&audio_format=pcm_16000&multilang_mode=true&commit_strategy=manual");
+ var uri=new Uri(Endpoint);
  using(var limit=CancellationTokenSource.CreateLinkedTokenSource(ct)){
  limit.CancelAfter(12000);
  await socket.ConnectAsync(uri,limit.Token);
  }
  var reply=Receive(socket,ct);
- var all=new List<string>();
+ var segments=new Segments();
  while(true){
  byte[] b;
- if(reply.IsCompleted){all.Add(await reply);reply=Receive(socket,ct);}
+ if(reply.IsCompleted){parts.Add(await reply);segments.Received();reply=Receive(socket,ct);}
  if(!audio.TryTake(out b,80,ct)){if(audio.IsCompleted)break;continue;}
- await socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(Packet(b,false))),WebSocketMessageType.Text,true,ct);
+ await socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(Packet(b,segments.Add(b.Length)))),WebSocketMessageType.Text,true,ct);
  }
- cancel.CancelAfter(15000);
- await socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(Packet(new byte[6400],true))),WebSocketMessageType.Text,true,ct);
- all.Add(await reply);
- return string.Join(" ",all).Trim();
+ cancel.CancelAfter(20000);
+ if(segments.End())await socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(Packet(new byte[6400],true))),WebSocketMessageType.Text,true,ct);
+ while(segments.Pending>0){
+ parts.Add(await reply);segments.Received();
+ if(segments.Pending>0)reply=Receive(socket,ct);
+ }
+ cancel.CancelAfter(20000);
+ return string.Join(" ",parts).Trim();
  }
  }
  public static async Task<string> Translate(string input,int mode,string key,CancellationToken token){
@@ -198,7 +219,8 @@ class Relay : Form {
  IntPtr target,focus;
  Speech job;
  Capture mic;
- DateTime started;
+ readonly System.Diagnostics.Stopwatch elapsed=new System.Diagnostics.Stopwatch();
+ bool shortcutsReady;
  System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=40};
  static Color ink=Color.FromArgb(24,39,60),accent=Color.FromArgb(0,105,99);
  Label Line(string s,int y,int size,int height,bool bold){
@@ -243,7 +265,7 @@ class Relay : Form {
  sounds=new CheckBox{Left=28,Top=367,Width=450,Checked=true,Text="Play start and stop tones"};
  practice=new CheckBox{Left=28,Top=397,Width=460,Text="Test shortcuts with sample text (no mic or network)"};
  Controls.Add(sounds);Controls.Add(practice);
- status=Line("Uses your default mic. Audio goes to ElevenLabs. Translation sends text to DeepL. Stops after 60 seconds.",438,10,58,false);
+ status=Line("Uses your default mic. Audio goes to ElevenLabs. Translation sends text to DeepL. Stops after 10 minutes.",438,10,58,false);
  save=ActionButton("Save and hide",28,507,175,SaveSettings);
  ActionButton("Copy last",216,507,129,CopyLast);
  ActionButton("Quit",359,507,118,Quit);
@@ -256,10 +278,11 @@ class Relay : Form {
  var menu=new ContextMenuStrip();menu.Items.Add("Settings",null,delegate{OpenSettings();});menu.Items.Add("Copy last",null,delegate{CopyLast();});
  menu.Items.Add("Cancel recording",null,delegate{Abort();});menu.Items.Add("Quit",null,delegate{Quit();});
  tray.ContextMenuStrip=menu;tray.DoubleClick+=delegate{OpenSettings();};tray.Icon=idle;tray.Text="Relay | Ready";tray.Visible=true;
- Shown+=delegate{api.Focus();};
+ Shown+=delegate{if(Environment.GetCommandLineArgs().Contains("--tray")&&secret!="")Hide();else api.Focus();};
  var failed=new List<string>();if(!tap.Listen(Handle))failed.Add("Right Ctrl");
  for(int k=9;k<=10;k++)if(!Native.RegisterHotKey(Handle,k,0x4000,(uint)(111+k)))failed.Add("F"+k);
  if(failed.Count>0){keys.Text="Shortcut busy: "+string.Join(", ",failed)+". Close conflicting app and restart Relay.";keys.ForeColor=Color.Firebrick;}
+ shortcutsReady=failed.Count==0;
  timer.Tick+=delegate{TickJob();};
  FormClosing+=(s,e)=>{if(!closing&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}};
  }
@@ -285,7 +308,7 @@ class Relay : Form {
  if(job==null)return;
  if(!Matches())changed=true;
  if(mic!=null)try{mic.Read(job.Feed,false);}catch(Exception ex){Abort();Warn(ex.Message);return;}
- if(recording&&(DateTime.UtcNow-started).TotalSeconds>=60)Stop();
+ if(recording&&elapsed.Elapsed.TotalSeconds>=Segments.LimitSeconds)Stop();
  }
  bool recording;
  TaskCompletionSource<string> fake;
@@ -302,6 +325,12 @@ class Relay : Form {
  job.cancel.Cancel();if(fake!=null)fake.TrySetCanceled();SetStatus("Cancelled");
  }
  protected override void WndProc(ref Message m){
+ // The per-user updater checks readiness and requests a clean exit only while idle.
+ if(m.Msg==0x8051){m.Result=new IntPtr(job!=null||Visible?2:shortcutsReady&&secret!=""?1:3);return;}
+ if(m.Msg==0x8052){
+ if(job==null&&!Visible&&!closing){closing=true;m.Result=new IntPtr(1);BeginInvoke(new Action(Quit));}
+ return;
+ }
  if(m.Msg==0xff&&tap!=null&&tap.Read(m.LParam))BeginInvoke(new Action(()=>Toggle(8)));
  if(m.Msg==0x312){
  Toggle(m.WParam.ToInt32());return;
@@ -309,6 +338,7 @@ class Relay : Form {
  base.WndProc(ref m);
  }
  void Toggle(int k){
+ if(closing)return;
  if(job==null)BeginJob(k);else if(recording&&k==mode)Stop();
  }
  async void BeginJob(int k){
@@ -318,7 +348,7 @@ class Relay : Form {
  job=new Speech();save.Enabled=false;
  try{
  if(!test)mic=new Capture();else fake=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
- started=DateTime.UtcNow;recording=true;timer.Start();Sound(920);tray.Icon=live;
+ elapsed.Restart();recording=true;timer.Start();Sound(920);tray.Icon=live;
  SetStatus("Recording | "+(k==8?"Right Ctrl":"F"+k)+" to finish");
  string text=test?await fake.Task:await Task.Run(()=>job.Run(secret));
  if(aborted)return;
@@ -335,7 +365,12 @@ class Relay : Form {
  if(changed||!Matches()||Native.Modified()){Warn("Focus changed or modifier held. Use Copy last.");return;}
  await Insert(last);
  if(!aborted)SetStatus(test?"Test mode":"Ready");
- }catch(Exception ex){if(!aborted)Warn(ex is OperationCanceledException?"Timed out. Check network and API access.":ex is WebSocketException?"Scribe connection failed. Check network, model access, key and credits.":ex.Message);}
+ }catch(Exception ex){
+ if(!aborted){
+ string partial=string.Join(" ",job.parts).Trim();
+ if(recording&&partial.Length>0){last=partial;Warn("Connection interrupted. Copy last has the completed speech segments.");}
+ else Warn(ex is OperationCanceledException?"Timed out. Check network and API access.":ex is WebSocketException?"Scribe connection failed. Check network, model access, key and credits.":ex.Message);
+ }}
  finally{
  timer.Stop();if(mic!=null){mic.Dispose();mic=null;}
  recording=false;job.cancel.Cancel();job.cancel.Dispose();job.audio.Dispose();job=null;fake=null;save.Enabled=true;

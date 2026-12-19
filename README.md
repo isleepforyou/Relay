@@ -6,7 +6,7 @@ Relay types French and English dictation into the active window. On Windows, Rig
 
 ## macOS 13 or later
 
-[Download the universal Mac app](https://github.com/isleepforyou/Relay/releases/latest/download/Relay-macOS.zip) for Apple silicon or Intel. Unzip it, drag Relay.app to Applications and open it. This app has an ad hoc signature and no Apple notarization. If Gatekeeper blocks opening, review [Apple’s instructions](https://support.apple.com/en-us/102445) and verify the archive against SHA256SUMS.txt before deciding whether to trust it.
+[Download the Mac app](https://github.com/isleepforyou/Relay/releases/latest/download/Relay-macOS.zip) for Apple silicon. Unzip it, drag Relay.app to Applications and open it. This app has an ad hoc signature and no Apple notarization. If Gatekeeper blocks opening, review [Apple’s instructions](https://support.apple.com/en-us/102445) and verify the archive against SHA256SUMS.txt before deciding whether to trust it.
 
 Enter the ElevenLabs key and optionally a DeepL key, or select sample text mode. Save and allow Accessibility for shortcut detection and typing. Return to settings and save again after granting access. Allow microphone access for live speech. If necessary quit and reopen after changing permissions. Keys are stored in your login Keychain. Use the Relay menu bar item for settings, cancellation, or Copy Last.
 
@@ -14,9 +14,9 @@ Enter the ElevenLabs key and optionally a DeepL key, or select sample text mode.
 - For English, hold Shift while tapping Right Option, then release Shift. Repeat to finish.
 - For French, use Command instead of Shift.
 - Tap within 450 ms and release modifiers before insertion. The menu bar shows the recording mode. Try Notes first. Use Copy Last if an app ignores Unicode typing. Avoid sensitive fields. Focus checks cannot detect every field change.
-- Only live mode streams microphone audio to ElevenLabs. Translation also sends text to DeepL. The 60-second limit applies on both platforms.
+- Only live mode streams microphone audio to ElevenLabs. Translation also sends text to DeepL. The 10-minute limit applies on both platforms.
 
-To build on a Mac with Xcode command line tools, run `bash mac/build.sh`. It builds both architectures, checks the signature and runs offline tests.
+To build on a Mac with Xcode command line tools, run `bash mac/build.sh`. It builds for Apple silicon, checks the signature and runs offline tests.
 
 ## Windows x64
 
@@ -37,7 +37,7 @@ Create an [ElevenLabs API key](https://elevenlabs.io/app/settings/api-keys) with
 
 For F9 (English) or F10 (French), also enter a [DeepL API key](https://www.deepl.com/your-account/keys). Relay routes keys ending in :fx to the Free endpoint and other keys to Pro. Translation uses automatic source detection on the whole transcript. A few embedded words may remain untranslated, particularly when the main language already matches the target. DeepL billing is separate.
 
-Tap the same shortcut twice per message. Other Relay hotkeys are ignored while recording. Escape and Enter remain untouched. Release modifiers before insertion. The red tray icon means recording, orange means processing and teal means idle. Recording stops and processes after 60 seconds. To discard, right-click the tray icon and choose Cancel recording. Closing settings hides the window. Quit exits and releases F9 and F10.
+Tap the same shortcut twice per message. Other Relay hotkeys are ignored while recording. Escape and Enter remain untouched. Release modifiers before insertion. The red tray icon means recording, orange means processing and teal means idle. Recording stops and processes after 10 minutes. To discard, right-click the tray icon and choose Cancel recording. Closing settings hides the window. Quit exits and releases F9 and F10.
 
 ## Troubleshooting and privacy
 
@@ -55,3 +55,9 @@ To publish a new version, push the tested commit to main, then create and push a
 From the folder containing Relay.cs run
 
     C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /platform:x64 /target:winexe /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:System.Security.dll /out:Relay.exe Relay.cs
+
+## Upgrading an existing Windows installation
+
+Settings and the API keys stay in the current Windows user's encrypted settings file, separate from Relay.exe. The app never needs GitHub credentials. The maintainer runs `.\install-release.ps1 -Tag v0.3.0` (substitute the latest stable tag) on this PC after publishing. The script uses local GitHub sign-in, checks the release checksum, replaces the idle executable, keeps the previous version and verifies startup and unchanged settings. For the first upgrade from v0.2.0, quit from the tray first. Later builds can close automatically when idle. Copy Last is in memory only and clears at restart.
+
+Long dictations stream in roughly 25-second sections, then appear together when you stop. If a stream fails, Copy Last can recover completed sections. Use the same hotkey to stop early. After 10 minutes Relay ends recording automatically.

@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 app="outputs/Relay.app"
 mkdir -p "$app/Contents/MacOS" work
-version="${1:-0.2.0}"
+version="${1:-0.3.0}"
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -19,12 +19,9 @@ cat > "$app/Contents/Info.plist" <<EOF
 </dict></plist>
 EOF
 plutil -lint "$app/Contents/Info.plist"
-for cpu in arm64 x86_64; do
-    xcrun swiftc -parse-as-library -swift-version 5 -O -target "$cpu-apple-macosx13.0" mac/main.swift -o "work/Relay-$cpu"
-done
 bin="$app/Contents/MacOS/Relay"
-lipo -create work/Relay-arm64 work/Relay-x86_64 -output "$bin"
-lipo "$bin" -verify_arch arm64 x86_64
+xcrun swiftc -parse-as-library -swift-version 5 -O -target arm64-apple-macosx13.0 mac/main.swift -o "$bin"
+test "$(lipo -archs "$bin")" = arm64
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 "$bin" --check

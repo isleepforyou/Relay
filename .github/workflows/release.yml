@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Build and check Intel and Apple silicon app
+      - name: Build and check Apple silicon app
         shell: bash
         run: |
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
@@ -69,10 +69,10 @@ jobs:
         run: |
           sha256sum Relay.exe Relay-Windows.zip Relay-macOS.zip > SHA256SUMS.txt
           cat > notes.md <<'EOF'
-          **Windows x64** ? Download Relay.exe or the Windows ZIP. Tap Right Ctrl to start and again to stop. F9 translates to English and F10 to French. Unsigned, requires .NET Framework 4.8.
+          **Windows x64** · Download Relay.exe or the Windows ZIP. Tap Right Ctrl to start and again to stop. F9 translates to English and F10 to French. Unsigned, requires .NET Framework 4.8.
 
-          **Mac** ? Unzip Relay-macOS.zip and drag Relay.app into Applications. For macOS 13+ on Apple silicon and Intel. Ad hoc signed, not notarized. Allow Accessibility and Microphone. Tap Right Option to dictate. Hold Shift or Command while tapping for English or French respectively.
+          **Mac** · Unzip Relay-macOS.zip and drag Relay.app into Applications. For macOS 13+ on Apple silicon. Ad hoc signed, not notarized. Allow Accessibility and Microphone. Tap Right Option to dictate. Hold Shift or Command while tapping for English or French respectively.
 
-          Enter your ElevenLabs key in Relay. Translation also uses DeepL. Try sample text mode first to test without uploading audio.
+          Record up to 10 minutes per message. Enter your ElevenLabs key in Relay. Translation also uses DeepL. Try sample text mode first to test without uploading audio.
           EOF
           gh release create "$GITHUB_REF_NAME" Relay.exe Relay-Windows.zip Relay-macOS.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --title "Relay $GITHUB_REF_NAME" --notes-file notes.md --generate-notes

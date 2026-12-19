@@ -85,7 +85,24 @@ func translate(_ text: String, _ mode: Mode, _ key: String) async throws -> Stri
     return clean(result)
 }
 
+struct Segments {
+    static let limit = 600
+    var bytes = 0
+    var pending = 0
+    mutating func add(_ size: Int) -> Bool {
+        bytes += size
+        if bytes < 25*32000 { return false }
+        return end()
+    }
+    mutating func end() -> Bool {
+        guard bytes > 0 else { return false }
+        bytes = 0
+        pending += 1
+        return true
+    }
+}
 final class Stream {
+    var segments = Segments()
     let engine = AVAudioEngine()
     let socket: URLSessionWebSocketTask
     var active = 0
@@ -128,7 +145,7 @@ final class Stream {
             DispatchQueue.main.async {
                 guard let self = self, !self.ended else { return }
                 if loud { self.active += count }
-                self.send(data,false)
+                self.send(data,self.segments.add(data.count))
             }
         }
         installed = true
@@ -159,7 +176,8 @@ final class Stream {
                     switch type {
                     case "committed_transcript":
                         self.text.append(clean(msg?["text"] as? String ?? ""))
-                        if self.ended { self.finish(.success(clean(self.text.joined(separator:" ")))); return }
+                        self.segments.pending = max(0,self.segments.pending-1)
+                        if self.ended && self.segments.pending == 0 { self.finish(.success(clean(self.text.joined(separator:" ")))); return }
                     case "session_started","partial_transcript","committed_transcript_with_timestamps": break
                     default: throw Failure("Scribe returned \(type). Check API access and credits.")
                     }
@@ -175,7 +193,8 @@ final class Stream {
         ended = true
         stopMic()
         if active < 1920 { finish(.failure(Failure("No clear speech detected."))); return }
-        send(Data(count:6400),true)
+        if segments.end() { send(Data(count:6400),true) }
+        if segments.pending == 0 { finish(.success(clean(text.joined(separator:" ")))); return }
         DispatchQueue.main.asyncAfter(deadline:.now()+15) { [weak self] in self?.finish(.failure(Failure("Scribe timed out."))) }
     }
     func finish(_ result: Result<String,Error>) {
@@ -253,7 +272,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
     func ready() {
         item.button?.title = "Relay"
-        status.stringValue = "Audio goes to ElevenLabs. Translation sends text to DeepL. Allow Accessibility for shortcuts and typing. Stops after 60 seconds."
+        status.stringValue = "Audio goes to ElevenLabs. Translation sends text to DeepL. Allow Accessibility for shortcuts and typing. Stops after 10 minutes."
     }
     @objc func save() {
         guard mode == nil else { status.stringValue = "Finish recording first."; return }
@@ -329,15 +348,20 @@ final class App: NSObject, NSApplicationDelegate {
             stream = session
             session.done = { [weak self] result in
                 guard let self = self, self.generation == id else { return }
+                let partial = clean(self.stream?.text.joined(separator:" ") ?? "")
                 self.stream = nil
                 switch result {
                 case .success(let value): self.deliver(value,kind,id)
-                case .failure(let err): self.warn(err.localizedDescription)
+                case .failure(let err):
+                    if !partial.isEmpty {
+                        self.last = partial
+                        self.warn("Connection interrupted. Copy Last has completed segments.")
+                    } else { self.warn(err.localizedDescription) }
                 }
             }
             do { try session.start() } catch { warn(error.localizedDescription); return }
         }
-        DispatchQueue.main.asyncAfter(deadline:.now()+60) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline:.now()+Double(Segments.limit)) { [weak self] in
             if self?.generation == id && self?.busy == false { self?.stop() }
         }
     }
@@ -385,6 +409,11 @@ final class App: NSObject, NSApplicationDelegate {
 }
 
 func checkShortcuts() {
+    var parts = Segments()
+    for _ in 0..<3000 { _ = parts.add(3200) }
+    precondition(Segments.limit > 300 && parts.pending == 12 && !parts.end())
+    _ = parts.add(3200)
+    precondition(parts.end() && parts.pending == 13)
     var tap = Tap()
     for (flags,mode): (NSEvent.ModifierFlags,Mode) in [([],.original),(.shift,.english),(.command,.french)] {
         precondition(tap.update(61,flags.union(.option),0) == nil)
