@@ -157,7 +157,34 @@ class Native {
  public static void Send(Input[] a){if(SendInput((uint)a.Length,a,40)!=a.Length)throw new Exception("Windows blocked typing. Use Copy last from the tray.");}
  public static bool Modified(){return new[]{16,17,18,91,92}.Any(k=>GetAsyncKeyState(k)<0);}
 }
+// Observe modifier taps without blocking shortcuts or storing typed characters.
+class ControlTap {
+ long since=-1;
+ public bool Update(bool right,bool up,bool other,long now){
+ if(!right||other){since=-1;return false;}
+ if(!up){if(since<0)since=now;return false;}
+ bool tap=since>=0&&now-since<=450;
+ since=-1;return tap;
+ }
+ [StructLayout(LayoutKind.Sequential)] struct Device {public ushort page,usage;public uint flags;public IntPtr window;}
+ [DllImport("user32")] static extern bool RegisterRawInputDevices(Device[] devices,uint count,int size);
+ [DllImport("user32")] static extern uint GetRawInputData(IntPtr h,uint cmd,IntPtr data,ref uint size,uint header);
+ public bool Listen(IntPtr window){
+ return RegisterRawInputDevices(new[]{new Device{page=1,usage=6,flags=256,window=window}},1,Marshal.SizeOf(typeof(Device)));
+ }
+ public bool Read(IntPtr h){
+ uint size=40;var data=Marshal.AllocHGlobal(40);
+ try{
+ if(GetRawInputData(h,0x10000003,data,ref size,24)!=40||Marshal.ReadInt32(data)!=1)return false;
+ int flags=Marshal.ReadInt16(data,26);
+ bool right=Marshal.ReadInt16(data,24)==0x1d&&(flags&2)!=0;
+ bool other=right&&new[]{1,2,4,16,18,91,92,162}.Any(k=>Native.GetAsyncKeyState(k)<0);
+ return Update(right,(flags&1)!=0,other,DateTime.UtcNow.Ticks/10000);
+ }finally{Marshal.FreeHGlobal(data);}
+ }
+}
 class Relay : Form {
+ ControlTap tap=new ControlTap();
  NotifyIcon tray=new NotifyIcon();
  TextBox api,deep;
  ComboBox method;
@@ -207,7 +234,7 @@ class Relay : Form {
  ClientSize=new Size(510,568);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
  Line("Relay",20,22,44,true).ForeColor=accent;
  Line("Tap once to record. Tap the same key to finish.",72,11,28,false);
- keys=Line("F8   Original       F9   English       F10   French",107,11,44,true);
+ keys=Line("Right Ctrl   Dictate       F9   English       F10   French",107,11,44,true);
  Line("ElevenLabs API key",157,10,24,true);api=Field(182);
  Line("DeepL API key   /   optional for F9 and F10",226,10,24,true);deep=Field(251);
  Line("Insert text using",298,10,24,true);
@@ -229,7 +256,9 @@ class Relay : Form {
  var menu=new ContextMenuStrip();menu.Items.Add("Settings",null,delegate{OpenSettings();});menu.Items.Add("Copy last",null,delegate{CopyLast();});
  menu.Items.Add("Cancel recording",null,delegate{Abort();});menu.Items.Add("Quit",null,delegate{Quit();});
  tray.ContextMenuStrip=menu;tray.DoubleClick+=delegate{OpenSettings();};tray.Icon=idle;tray.Text="Relay | Ready";tray.Visible=true;
- var failed=new List<string>();for(int k=8;k<=10;k++)if(!Native.RegisterHotKey(Handle,k,0x4000,(uint)(111+k)))failed.Add("F"+k);
+ Shown+=delegate{api.Focus();};
+ var failed=new List<string>();if(!tap.Listen(Handle))failed.Add("Right Ctrl");
+ for(int k=9;k<=10;k++)if(!Native.RegisterHotKey(Handle,k,0x4000,(uint)(111+k)))failed.Add("F"+k);
  if(failed.Count>0){keys.Text="Shortcut busy: "+string.Join(", ",failed)+". Close conflicting app and restart Relay.";keys.ForeColor=Color.Firebrick;}
  timer.Tick+=delegate{TickJob();};
  FormClosing+=(s,e)=>{if(!closing&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}};
@@ -249,7 +278,7 @@ class Relay : Form {
  void SetStatus(string s){status.Text=s;tray.Text="Relay | "+s.Substring(0,Math.Min(52,s.Length));}
  void Warn(string s){SetStatus(s);tray.ShowBalloonTip(3500,"Relay",s,ToolTipIcon.Warning);}
  void CopyLast(){try{if(last!="")Clipboard.SetText(last);else Warn("No text yet.");}catch{Warn("Clipboard busy. Try again.");}}
- void Quit(){closing=true;Abort();for(int k=8;k<=10;k++)Native.UnregisterHotKey(Handle,k);tray.Visible=false;tray.Dispose();Close();}
+ void Quit(){closing=true;Abort();for(int k=9;k<=10;k++)Native.UnregisterHotKey(Handle,k);tray.Visible=false;tray.Dispose();Close();}
  void Sound(int hz){if(tone)Task.Run(()=>{try{Console.Beep(hz,85);}catch{}});}
  bool Matches(){return target!=IntPtr.Zero&&Native.GetForegroundWindow()==target&&Native.Focus()==focus;}
  void TickJob(){
@@ -273,11 +302,14 @@ class Relay : Form {
  job.cancel.Cancel();if(fake!=null)fake.TrySetCanceled();SetStatus("Cancelled");
  }
  protected override void WndProc(ref Message m){
+ if(m.Msg==0xff&&tap!=null&&tap.Read(m.LParam))BeginInvoke(new Action(()=>Toggle(8)));
  if(m.Msg==0x312){
- int k=m.WParam.ToInt32();
- if(job==null)BeginJob(k);else if(recording&&k==mode)Stop();return;
+ Toggle(m.WParam.ToInt32());return;
  }
  base.WndProc(ref m);
+ }
+ void Toggle(int k){
+ if(job==null)BeginJob(k);else if(recording&&k==mode)Stop();
  }
  async void BeginJob(int k){
  if(Native.GetForegroundWindow()==Handle){Warn("Focus another window first.");return;}
@@ -287,7 +319,7 @@ class Relay : Form {
  try{
  if(!test)mic=new Capture();else fake=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
  started=DateTime.UtcNow;recording=true;timer.Start();Sound(920);tray.Icon=live;
- SetStatus("Recording | F"+k+" to finish");
+ SetStatus("Recording | "+(k==8?"Right Ctrl":"F"+k)+" to finish");
  string text=test?await fake.Task:await Task.Run(()=>job.Run(secret));
  if(aborted)return;
  if(recording)throw new Exception("Recording ended early. Please try again.");

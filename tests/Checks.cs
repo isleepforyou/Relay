@@ -5,6 +5,13 @@ using System.Collections.Generic;
 class Checks {
  static void Verify(bool ok,string label){if(!ok)throw new Exception(label);Console.WriteLine("PASS "+label);}
  public static void Main(){
+ var tap=new ControlTap();
+ Verify(!tap.Update(true,false,false,1)&&tap.Update(true,true,false,110),"Right Ctrl tap");
+ tap.Update(true,false,false,200);tap.Update(false,false,false,220);
+ Verify(!tap.Update(true,true,false,300),"Ctrl chord ignored");
+ tap.Update(true,false,false,400);
+ Verify(!tap.Update(true,true,false,910),"long hold ignored");
+ Verify(!tap.Update(true,false,true,950)&&!tap.Update(true,true,false,1000),"modified tap ignored");
  Verify(Marshal.SizeOf(typeof(Native.Input))==40,"x64 INPUT");
  var u=Native.Unicode("éç");Verify(u.Length==4 && u[0].scan==233 && u[3].flags==6,"French key events");
  Verify(Speech.Active(new byte[3200])==0,"silence");

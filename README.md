@@ -1,8 +1,24 @@
-# Relay for Windows x64
+# Relay for Windows and macOS
 
 [Download Relay.exe](https://github.com/isleepforyou/Relay/releases/latest/download/Relay.exe) · [All releases and checksums](https://github.com/isleepforyou/Relay/releases)
 
-Relay types French and English dictation into the active window. F8 preserves both languages, F9 translates to English and F10 translates to French.
+Relay types French and English dictation into the active window. On Windows, Right Ctrl preserves both languages, F9 translates to English and F10 translates to French.
+
+## macOS 13 or later
+
+[Download the universal Mac app](https://github.com/isleepforyou/Relay/releases/latest/download/Relay-macOS.zip) for Apple silicon or Intel. Unzip it, drag Relay.app to Applications and open it. This app has an ad hoc signature and no Apple notarization. If Gatekeeper blocks opening, review [Apple’s instructions](https://support.apple.com/en-us/102445) and verify the archive against SHA256SUMS.txt before deciding whether to trust it.
+
+Enter the ElevenLabs key and optionally a DeepL key, or select sample text mode. Save and allow Accessibility for shortcut detection and typing. Return to settings and save again after granting access. Allow microphone access for live speech. If necessary quit and reopen after changing permissions. Keys are stored in your login Keychain. Use the Relay menu bar item for settings, cancellation, or Copy Last.
+
+- Tap **Right Option** briefly to start, then again to finish.
+- For English, hold Shift while tapping Right Option, then release Shift. Repeat to finish.
+- For French, use Command instead of Shift.
+- Tap within 450 ms and release modifiers before insertion. The menu bar shows the recording mode. Try Notes first. Use Copy Last if an app ignores Unicode typing. Avoid sensitive fields. Focus checks cannot detect every field change.
+- Only live mode streams microphone audio to ElevenLabs. Translation also sends text to DeepL. The 60-second limit applies on both platforms.
+
+To build on a Mac with Xcode command line tools, run `bash mac/build.sh`. It builds both architectures, checks the signature and runs offline tests.
+
+## Windows x64
 
 From a Git checkout, run `.\build.ps1` in Windows PowerShell to run the offline checks and create `outputs\Relay-Windows.zip`. The source is in `src\Relay.cs`.
 
@@ -11,17 +27,17 @@ Run Relay.exe on Windows 10 or 11 with .NET Framework 4.8. This portable build i
 ## Try it without a key
 
 1. Select **Test shortcuts with sample text** and click **Save and hide**.
-2. Click inside Notepad. Tap F8, wait for the high tone, then tap F8 again. You should see “Bonjour, ready to play ?” without a newline. F9 and F10 have their own samples.
+2. Click inside Notepad. Tap Right Ctrl, wait for the high tone, then tap Right Ctrl again. You should see “Bonjour, ready to play ?” without a newline. F9 and F10 have their own samples.
 3. Try the same in an open game chat. If typing is ignored, double-click the teal waveform in the notification area, select Ctrl + V and save. If that also fails, try Copy only and paste manually. The app cannot tell whether a game accepted the input.
 4. Turn test mode off when you add your keys. Test mode stays enabled across restarts until you uncheck it.
 
 ## Live setup
 
-Create an [ElevenLabs API key](https://elevenlabs.io/app/settings/api-keys) with speech-to-text access. Paste it into Relay, uncheck test mode and click Save and hide. F8 preserves the spoken languages. Scribe v3 Live uses multilingual mode. No glossary or transcript editing add-ons are enabled.
+Create an [ElevenLabs API key](https://elevenlabs.io/app/settings/api-keys) with speech-to-text access. Paste it into Relay, uncheck test mode and click Save and hide. Right Ctrl preserves the spoken languages. Scribe v3 Live uses multilingual mode. No glossary or transcript editing add-ons are enabled.
 
 For F9 (English) or F10 (French), also enter a [DeepL API key](https://www.deepl.com/your-account/keys). Relay routes keys ending in :fx to the Free endpoint and other keys to Pro. Translation uses automatic source detection on the whole transcript. A few embedded words may remain untranslated, particularly when the main language already matches the target. DeepL billing is separate.
 
-Tap the same function key twice per message. Other Relay hotkeys are ignored while recording. Escape and Enter remain untouched. Release modifiers before insertion. The red tray icon means recording, orange means processing and teal means idle. Recording stops and processes after 60 seconds. To discard, right-click the tray icon and choose Cancel recording. Closing settings hides the window. Quit exits and releases F8 through F10.
+Tap the same shortcut twice per message. Other Relay hotkeys are ignored while recording. Escape and Enter remain untouched. Release modifiers before insertion. The red tray icon means recording, orange means processing and teal means idle. Recording stops and processes after 60 seconds. To discard, right-click the tray icon and choose Cancel recording. Closing settings hides the window. Quit exits and releases F9 and F10.
 
 ## Troubleshooting and privacy
 
@@ -34,7 +50,7 @@ Tap the same function key twice per message. Other Relay hotkeys are ignored whi
 
 ## Build from source in PowerShell
 
-To publish a new version, push the tested commit to main, then create and push a new version tag. For example, run `git tag v0.1.1` followed by `git push origin v0.1.1`. GitHub Actions runs the offline checks and builds the Windows release from that tag. Use a fresh tag for each version.
+To publish a new version, push the tested commit to main, then create and push a new version tag. For example, run `git tag v0.2.1` followed by `git push origin v0.2.1`. GitHub Actions runs the offline checks and builds both desktop apps from that tag. Use a fresh tag for each version.
 
 From the folder containing Relay.cs run
 
