@@ -1,0 +1,13 @@
+/outputs/
+/work/
+/.vs/
+bin/
+obj/
+*.exe
+*.zip
+*.pdb
+*.user
+*.bin
+.env*
+*.key
+*.pfx

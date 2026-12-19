@@ -1,0 +1,37 @@
+# Relay for Windows x64
+
+Relay types French and English dictation into the active window. F8 preserves both languages, F9 translates to English and F10 translates to French.
+
+From a Git checkout, run `.\build.ps1` in Windows PowerShell to run the offline checks and create `outputs\Relay-Windows.zip`. The source is in `src\Relay.cs`.
+
+Run Relay.exe on Windows 10 or 11 with .NET Framework 4.8. This portable build is unsigned. It uses the Windows default microphone and does not install drivers, start at login, or require administrator access.
+
+## Try it without a key
+
+1. Select **Test shortcuts with sample text** and click **Save and hide**.
+2. Click inside Notepad. Tap F8, wait for the high tone, then tap F8 again. You should see “Bonjour, ready to play ?” without a newline. F9 and F10 have their own samples.
+3. Try the same in an open game chat. If typing is ignored, double-click the teal waveform in the notification area, select Ctrl + V and save. If that also fails, try Copy only and paste manually. The app cannot tell whether a game accepted the input.
+4. Turn test mode off when you add your keys. Test mode stays enabled across restarts until you uncheck it.
+
+## Live setup
+
+Create an [ElevenLabs API key](https://elevenlabs.io/app/settings/api-keys) with speech-to-text access. Paste it into Relay, uncheck test mode and click Save and hide. F8 preserves the spoken languages. Scribe v3 Live uses multilingual mode. No glossary or transcript editing add-ons are enabled.
+
+For F9 (English) or F10 (French), also enter a [DeepL API key](https://www.deepl.com/your-account/keys). Relay routes keys ending in :fx to the Free endpoint and other keys to Pro. Translation uses automatic source detection on the whole transcript. A few embedded words may remain untranslated, particularly when the main language already matches the target. DeepL billing is separate.
+
+Tap the same function key twice per message. Other Relay hotkeys are ignored while recording. Escape and Enter remain untouched. Release modifiers before insertion. The red tray icon means recording, orange means processing and teal means idle. Recording stops and processes after 60 seconds. To discard, right-click the tray icon and choose Cancel recording. Closing settings hides the window. Quit exits and releases F8 through F10.
+
+## Troubleshooting and privacy
+
+- Use a headset. The simple volume threshold suppresses quiet output, but cannot distinguish your speech from nearby voices. Audio streams to ElevenLabs during recording, including quiet periods. Cancel cannot retract audio already sent. F9 and F10 send transcript text to DeepL.
+- Keep the same text field focused until insertion. Relay checks the foreground window and native focus, but cannot distinguish every field inside a browser or game. Avoid password fields. Use Copy only if you need to review before inserting.
+- Copy last retrieves the last result from memory, including the original when translation failed. Ctrl + V mode temporarily uses the clipboard and attempts to restore plain text. For rich content it switches to typing. Clipboard history or sync may retain copied text.
+- If a shortcut is busy, close the conflicting app and restart Relay. Some games, exclusive fullscreen modes or elevated apps may block hotkeys or input. Try borderless mode. Do not bypass anti-cheat protections.
+- Check Windows microphone privacy permissions for desktop apps and the default recording device. For connection errors, check your balance, API permissions, model availability and internet access.
+- Keys and preferences are encrypted with Windows CurrentUser DPAPI in %LOCALAPPDATA%\RelayDictation\settings.bin. Other programs running as you may decrypt them. Relay saves no recordings or transcript files. To remove, quit, delete that settings file and remove the portable files. Revoke unused keys at the provider.
+
+## Build from source in PowerShell
+
+From the folder containing Relay.cs run
+
+    C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /platform:x64 /target:winexe /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:System.Security.dll /out:Relay.exe Relay.cs

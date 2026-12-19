@@ -1,0 +1,19 @@
+﻿using System;
+using System.Runtime.InteropServices;
+using System.Web.Script.Serialization;
+using System.Collections.Generic;
+class Checks {
+ static void Verify(bool ok,string label){if(!ok)throw new Exception(label);Console.WriteLine("PASS "+label);}
+ public static void Main(){
+ Verify(Marshal.SizeOf(typeof(Native.Input))==40,"x64 INPUT");
+ var u=Native.Unicode("éç");Verify(u.Length==4 && u[0].scan==233 && u[3].flags==6,"French key events");
+ Verify(Speech.Active(new byte[3200])==0,"silence");
+ var sound=new byte[3200];for(int i=1;i<3200;i+=2)sound[i]=10;
+ Verify(Speech.Active(sound)==5,"audio level");
+ var p=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(Speech.Packet(sound,true));
+ Verify((bool)p["commit"] && Convert.FromBase64String((string)p["audio_base_64"]).Length==3200,"commit frame");
+ Verify(Speech.Parse("{\"message_type\":\"partial_transcript\",\"text\":\"unfinished\"}")==null,"partial ignored");
+ Verify(Speech.Parse("{\"message_type\":\"committed_transcript\",\"text\":\"Déjà\\nready?\\r\"}")=="Déjà ready?","mixed speech and newline removal");
+ Verify(Relay.Decode(Relay.Protect("dummy"))=="dummy","Windows per-user encryption");
+ }
+}
