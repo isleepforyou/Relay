@@ -29,6 +29,8 @@ class Checks {
  Verify(Speech.Active(sound)==5,"audio level");
  var p=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(Speech.Packet(sound,true));
  Verify((bool)p["commit"] && Convert.FromBase64String((string)p["audio_base_64"]).Length==3200,"commit frame");
+ var frame=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(Speech.Packet(new byte[]{255,255,254},false));
+ Verify(!(bool)frame["commit"] && (int)frame["sample_rate"]==16000 && (string)frame["audio_base_64"]=="///+","stream frame and Base64");
  Verify(Speech.Parse("{\"message_type\":\"partial_transcript\",\"text\":\"unfinished\"}")==null,"partial ignored");
  Verify(Speech.Parse("{\"message_type\":\"committed_transcript\",\"text\":\"Déjà\\nready?\\r\"}")=="Déjà ready?","mixed speech and newline removal");
  Verify(Relay.Decode(Relay.Protect("dummy"))=="dummy","Windows per-user encryption");

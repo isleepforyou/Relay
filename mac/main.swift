@@ -6,13 +6,23 @@ import ApplicationServices
 
 struct Tap {
     var pending: TimeInterval?
-    mutating func update(_ key: UInt16, _ flags: NSEvent.ModifierFlags, _ time: TimeInterval) -> Bool {
+    var activity: UInt32 = 0
+    mutating func update(_ key: UInt16, _ flags: NSEvent.ModifierFlags, _ time: TimeInterval, activity current: UInt32 = 0) -> Bool {
         let start = pending
         pending = nil
         guard key == 61, flags.intersection([.control, .command, .shift, .function]).isEmpty else { return false }
-        if flags.contains(.option) { pending = time; return false }
-        guard let start = start else { return false }
+        if flags.contains(.option) { pending = time; activity = current; return false }
+        guard let start = start, activity == current else { return false }
         return time - start <= 0.45
+    }
+    // Only sample counters at the edges of a Right Option tap. No ordinary
+    // keystroke or click needs to wake the app to reject a shortcut chord.
+    static func activityCount() -> UInt32 {
+        var n: UInt32 = 0
+        for type: CGEventType in [.keyDown,.leftMouseDown,.rightMouseDown,.otherMouseDown] {
+            n &+= CGEventSource.counterForEventType(.combinedSessionState,eventType:type)
+        }
+        return n
     }
 }
 
@@ -72,6 +82,7 @@ struct Segments {
     }
 }
 final class Stream {
+    var timeout: Timer?
     var segments = Segments()
     let engine = AVAudioEngine()
     let socket: URLSessionWebSocketTask
@@ -92,9 +103,14 @@ final class Stream {
         guard format.sampleRate > 0, format.channelCount > 0,
               let pcm = AVAudioFormat(commonFormat:.pcmFormatInt16,sampleRate:16000,channels:1,interleaved:false),
               let converter = AVAudioConverter(from:format,to:pcm) else { throw Failure("Check the default microphone.") }
+        var scratch: AVAudioPCMBuffer?
         input.installTap(onBus:0,bufferSize:2048,format:format) { [weak self] buffer,_ in
             let size = AVAudioFrameCount(ceil(Double(buffer.frameLength)*16000/format.sampleRate)) + 32
-            guard let out = AVAudioPCMBuffer(pcmFormat:pcm,frameCapacity:size) else { return }
+            if (scratch?.frameCapacity ?? 0) < size {
+                scratch = AVAudioPCMBuffer(pcmFormat:pcm,frameCapacity:size)
+            }
+            guard let out = scratch else { return }
+            out.frameLength = 0
             var supplied = false
             var error: NSError?
             let state = converter.convert(to:out,error:&error) { _,status in
@@ -123,10 +139,12 @@ final class Stream {
         receive()
         try engine.start()
     }
+    static func packet(_ data: Data, _ commit: Bool) -> String {
+        // Only a Boolean and standard Base64 are interpolated. Neither needs escaping.
+        #"{"message_type":"input_audio_chunk","sample_rate":16000,"commit":\#(commit),"audio_base_64":"\#(data.base64EncodedString())"}"#
+    }
     func send(_ data: Data, _ commit: Bool) {
-        let packet: [String:Any] = ["message_type":"input_audio_chunk","sample_rate":16000,"commit":commit,"audio_base_64":data.base64EncodedString()]
-        guard let json = try? JSONSerialization.data(withJSONObject:packet) else { return }
-        socket.send(.string(String(decoding:json,as:UTF8.self))) { [weak self] error in
+        socket.send(.string(Self.packet(data,commit))) { [weak self] error in
             if let err = error { DispatchQueue.main.async { self?.finish(.failure(err)) } }
         }
     }
@@ -165,9 +183,14 @@ final class Stream {
         if active < 1920 { finish(.failure(Failure("No clear speech detected."))); return }
         if segments.end() { send(Data(count:6400),true) }
         if segments.pending == 0 { finish(.success(clean(text.joined(separator:" ")))); return }
-        DispatchQueue.main.asyncAfter(deadline:.now()+15) { [weak self] in self?.finish(.failure(Failure("Scribe timed out."))) }
+        timeout = Timer.scheduledTimer(withTimeInterval:15,repeats:false) { [weak self] _ in
+            self?.finish(.failure(Failure("Scribe timed out.")))
+        }
+        timeout?.tolerance = 0.5
     }
     func finish(_ result: Result<String,Error>) {
+        timeout?.invalidate()
+        timeout = nil
         let callback = done
         done = nil
         ended = true
@@ -202,6 +225,7 @@ final class App: NSObject, NSApplicationDelegate {
     let status = NSTextField(wrappingLabelWithString:"")
     let item = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
     var monitor: Any?
+    var deadline: Timer?
     var tap = Tap()
     var key = ""
     var practice = false
@@ -244,6 +268,22 @@ final class App: NSObject, NSApplicationDelegate {
         }
         item.menu = menu
         ready()
+        if CommandLine.arguments.contains("--idle-metrics") {
+            // Isolated smoke test. Never read Keychain or ask for permissions on CI.
+            let listening = listen()
+            DispatchQueue.main.asyncAfter(deadline:.now()+2) {
+                let start = clock()
+                let wall = ProcessInfo.processInfo.systemUptime
+                DispatchQueue.main.asyncAfter(deadline:.now()+15) {
+                    let used = Double(clock()-start)/Double(CLOCKS_PER_SEC)
+                    let duration = ProcessInfo.processInfo.systemUptime-wall
+                    precondition(!self.active && self.stream == nil && self.deadline == nil && !self.window.isVisible)
+                    print("Relay idle: \(used) CPU seconds in \(duration)s, monitor installed: \(listening), AX trusted: \(AXIsProcessTrusted())")
+                    NSApp.terminate(nil)
+                }
+            }
+            return
+        }
         do {
             key = try Vault.load().first ?? ""
             api.stringValue = key
@@ -251,7 +291,6 @@ final class App: NSObject, NSApplicationDelegate {
         practice = UserDefaults.standard.bool(forKey:"practice")
         test.state = practice ? .on : .off
         cleanup.state = UserDefaults.standard.bool(forKey:"verbatim") ? .off : .on
-        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(switched),name:NSWorkspace.didActivateApplicationNotification,object:nil)
         let configured = UserDefaults.standard.bool(forKey:"loginConfigured")
         login.state = !configured || SMAppService.mainApp.status == .enabled || SMAppService.mainApp.status == .requiresApproval ? .on : .off
         if configured && (practice || !key.isEmpty) && AXIsProcessTrusted() &&
@@ -336,10 +375,10 @@ final class App: NSObject, NSApplicationDelegate {
     }
     func listen() -> Bool {
         if monitor == nil {
-            monitor = NSEvent.addGlobalMonitorForEvents(matching:[.flagsChanged,.keyDown,.leftMouseDown,.rightMouseDown,.otherMouseDown]) { [weak self] event in
+            monitor = NSEvent.addGlobalMonitorForEvents(matching:.flagsChanged) { [weak self] event in
                 guard let self = self else { return }
-                guard event.type == .flagsChanged else { self.tap.pending = nil; return }
-                if self.tap.update(event.keyCode,event.modifierFlags,event.timestamp) { self.toggle() }
+                guard event.keyCode == 61 else { self.tap.pending = nil; return }
+                if self.tap.update(event.keyCode,event.modifierFlags,event.timestamp,activity:Tap.activityCount()) { self.toggle() }
             }
         }
         return monitor != nil
@@ -348,6 +387,9 @@ final class App: NSObject, NSApplicationDelegate {
         if !last.isEmpty { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(last,forType:.string) }
     }
     @objc func cancel() {
+        deadline?.invalidate()
+        deadline = nil
+        NSWorkspace.shared.notificationCenter.removeObserver(self,name:NSWorkspace.didActivateApplicationNotification,object:nil)
         generation += 1
         stream?.done = nil
         stream?.finish(.failure(Failure("Cancelled")))
@@ -371,6 +413,7 @@ final class App: NSObject, NSApplicationDelegate {
         focused = focus()
         changed = false
         active = true
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(switched),name:NSWorkspace.didActivateApplicationNotification,object:nil)
         generation += 1
         let id = generation
         item.button?.title = "● Recording"
@@ -379,11 +422,13 @@ final class App: NSObject, NSApplicationDelegate {
             stream = session
             session.done = { [weak self] result in
                 guard let self = self, self.generation == id else { return }
-                let partial = clean(self.stream?.text.joined(separator:" ") ?? "")
-                self.stream = nil
                 switch result {
-                case .success(let value): self.deliver(value,id)
+                case .success(let value):
+                    self.stream = nil
+                    self.deliver(value,id)
                 case .failure(let err):
+                    let partial = clean(self.stream?.text.joined(separator:" ") ?? "")
+                    self.stream = nil
                     if !partial.isEmpty {
                         self.last = partial
                         self.warn("Connection interrupted. Copy Last has completed segments.")
@@ -392,12 +437,18 @@ final class App: NSObject, NSApplicationDelegate {
             }
             do { try session.start() } catch { warn(error.localizedDescription); return }
         }
-        DispatchQueue.main.asyncAfter(deadline:.now()+Double(Segments.limit)) { [weak self] in
-            if self?.generation == id && self?.busy == false { self?.stop() }
+        let timer = Timer(fire:Date(timeIntervalSinceNow:Double(Segments.limit)),interval:0,repeats:false) { [weak self] _ in
+            Task { @MainActor in
+                if self?.generation == id && self?.busy == false { self?.stop() }
+            }
         }
+        deadline = timer
+        RunLoop.main.add(timer,forMode:.common)
     }
     func stop() {
         guard active else { return }
+        deadline?.invalidate()
+        deadline = nil
         busy = true
         item.button?.title = "Relay…"
         if practice { deliver("Bonjour, ready to play ?",generation) } else { stream?.stop() }
@@ -443,6 +494,7 @@ func checkShortcuts() {
     precondition(!parts.add(18*32000) && parts.add(6400,silent:true))
     var tap = Tap()
     precondition(!tap.update(61,.option,0) && tap.update(61,[],0.1))
+    precondition(!tap.update(61,.option,0,activity:17) && !tap.update(61,[],0.1,activity:18))
     for flags: NSEvent.ModifierFlags in [.shift,.command,.control] {
         precondition(!tap.update(61,flags.union(.option),0))
         precondition(!tap.update(61,flags,0.1))
@@ -450,6 +502,26 @@ func checkShortcuts() {
     precondition(!tap.update(61,.option,0) && !tap.update(61,[],1))
     precondition(clean("déjà\nready") == "déjà ready")
     print("Mac shortcut and text checks passed")
+    let block = Data((0..<3200).map { UInt8(truncatingIfNeeded:$0) })
+    for commit in [true,false] {
+        let data = Data(Stream.packet(block,commit).utf8)
+        let object = try! JSONSerialization.jsonObject(with:data) as! [String:Any]
+        precondition(object["commit"] as? Bool == commit && object["sample_rate"] as? Int == 16000)
+        precondition(Data(base64Encoded:object["audio_base_64"] as! String) == block)
+    }
+    func measure(_ label:String,_ encode:(Data,Bool)->String) {
+        let start = clock()
+        var bytes = 0
+        for n in 0..<6000 {
+            bytes += autoreleasepool { encode(block,n%250 == 249).utf8.count }
+        }
+        print("Relay encoding \(label): \(Double(clock()-start)/Double(CLOCKS_PER_SEC)) CPU seconds for 6000 frames, \(bytes) bytes")
+    }
+    measure("baseline") { data,commit in
+        let packet: [String:Any] = ["message_type":"input_audio_chunk","sample_rate":16000,"commit":commit,"audio_base_64":data.base64EncodedString()]
+        return String(decoding:try! JSONSerialization.data(withJSONObject:packet),as:UTF8.self)
+    }
+    measure("optimized",Stream.packet)
 }
 
 @main

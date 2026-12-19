@@ -93,10 +93,11 @@ class Speech {
  if(energy>320*110*110)count++;
  }return count;
  }
- public void Feed(byte[] b){loud+=Active(b);audio.Add(b);}
+ public void Feed(byte[] b){audio.Add(b);}
  public static string Clean(string s){return System.Text.RegularExpressions.Regex.Replace(s,@"[\p{Cc}\p{Zl}\p{Zp}]+"," ").Trim();}
  public static string Packet(byte[] b,bool last){
- return new JavaScriptSerializer().Serialize(new {message_type="input_audio_chunk",audio_base_64=Convert.ToBase64String(b),sample_rate=16000,commit=last});
+ // Both variable values are JSON-safe: standard Base64 and a Boolean literal.
+ return "{\"message_type\":\"input_audio_chunk\",\"audio_base_64\":\""+Convert.ToBase64String(b)+"\",\"sample_rate\":16000,\"commit\":"+(last?"true}":"false}");
  }
  public static string Parse(string json){
  var obj=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(json);
@@ -133,7 +134,9 @@ class Speech {
  byte[] b;
  if(reply.IsCompleted){parts.Add(await reply);segments.Received();reply=Receive(socket,ct);}
  if(!audio.TryTake(out b,80,ct)){if(audio.IsCompleted)break;continue;}
- await socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(Packet(b,segments.Add(b.Length,Active(b)==0)))),WebSocketMessageType.Text,true,ct);
+ int active=Active(b);
+ loud+=active;
+ await socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(Packet(b,segments.Add(b.Length,active==0)))),WebSocketMessageType.Text,true,ct);
  }
  cancel.CancelAfter(20000);
  if(segments.End())await socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(Packet(new byte[6400],true))),WebSocketMessageType.Text,true,ct);
@@ -177,19 +180,22 @@ class ControlTap {
  }
  [StructLayout(LayoutKind.Sequential)] struct Device {public ushort page,usage;public uint flags;public IntPtr window;}
  [DllImport("user32")] static extern bool RegisterRawInputDevices(Device[] devices,uint count,int size);
- [DllImport("user32")] static extern uint GetRawInputData(IntPtr h,uint cmd,IntPtr data,ref uint size,uint header);
+ [StructLayout(LayoutKind.Explicit,Size=40)] struct RawKeyboard {
+ [FieldOffset(0)] public uint type;
+ [FieldOffset(24)] public ushort scan;
+ [FieldOffset(26)] public ushort flags;
+ }
+ [DllImport("user32")] static extern uint GetRawInputData(IntPtr h,uint cmd,out RawKeyboard data,ref uint size,uint header);
+ static readonly int[] OtherModifiers={1,2,4,16,18,91,92,162};
  public bool Listen(IntPtr window){
  return RegisterRawInputDevices(new[]{new Device{page=1,usage=6,flags=256,window=window}},1,Marshal.SizeOf(typeof(Device)));
  }
  public bool Read(IntPtr h){
- uint size=40;var data=Marshal.AllocHGlobal(40);
- try{
- if(GetRawInputData(h,0x10000003,data,ref size,24)!=40||Marshal.ReadInt32(data)!=1)return false;
- int flags=Marshal.ReadInt16(data,26);
- bool right=Marshal.ReadInt16(data,24)==0x1d&&(flags&2)!=0;
- bool other=right&&new[]{1,2,4,16,18,91,92,162}.Any(k=>Native.GetAsyncKeyState(k)<0);
- return Update(right,(flags&1)!=0,other,DateTime.UtcNow.Ticks/10000);
- }finally{Marshal.FreeHGlobal(data);}
+ uint size=40;RawKeyboard data;
+ if(GetRawInputData(h,0x10000003,out data,ref size,24)!=40||data.type!=1)return false;
+ if(data.scan!=0x1d||(data.flags&2)==0){since=-1;return false;}
+ bool other=OtherModifiers.Any(k=>Native.GetAsyncKeyState(k)<0);
+ return Update(true,(data.flags&1)!=0,other,DateTime.UtcNow.Ticks/10000);
  }
 }
 class Relay : Form {

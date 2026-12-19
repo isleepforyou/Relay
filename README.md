@@ -18,6 +18,12 @@ Leave **Open in background at login** checked and click **Save and hide**. Allow
 
 To build on a Mac with Xcode command line tools, run `bash mac/build.sh`. It builds for Apple silicon, checks the signature and runs offline tests.
 
+### Battery and background use
+
+When idle, the Mac app listens for modifier changes. It checks input counters only on Right Option events to distinguish a tap from a shortcut. It runs no polling loop, opens no microphone and maintains no transcription connection between dictations. Recording uses a reusable conversion buffer. Relay cancels its recording deadline and response timer when their work ends.
+
+The Mac build checks audio frame encoding against the previous encoder using 6,000 synthetic frames. In CI, it also runs a short idle CPU measurement without reading a key or starting a recording. These are diagnostic measurements, not estimates of battery life.
+
 ## Windows x64
 
 From a Git checkout, run `.\build.ps1` in Windows PowerShell to run the offline checks and create `outputs\Relay-Windows.zip`. The source is in `src\Relay.cs`.

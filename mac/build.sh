@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 app="outputs/Relay.app"
 mkdir -p "$app/Contents/MacOS" work
-version="${1:-0.6.0}"
+version="${1:-0.7.0}"
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -25,4 +25,7 @@ test "$(lipo -archs "$bin")" = arm64
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 "$bin" --check
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    /usr/bin/time -l "$bin" --idle-metrics
+fi
 ditto -c -k --keepParent "$app" outputs/Relay-macOS.zip
