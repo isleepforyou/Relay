@@ -24,7 +24,7 @@ for cpu in arm64 x86_64; do
 done
 bin="$app/Contents/MacOS/Relay"
 lipo -create work/Relay-arm64 work/Relay-x86_64 -output "$bin"
-lipo -verify_arch arm64 x86_64 "$bin"
+lipo "$bin" -verify_arch arm64 x86_64
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 "$bin" --check
