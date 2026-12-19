@@ -1,7 +1,6 @@
 ﻿using System;
 using System.IO;
 using System.Net;
-using System.Net.Http;
 using System.Net.WebSockets;
 using System.Collections.Generic;
 using System.Collections.Concurrent;
@@ -146,24 +145,9 @@ class Speech {
  return string.Join(" ",parts).Trim();
  }
  }
- public static async Task<string> Translate(string input,int mode,string key,CancellationToken token){
- using(var client=new HttpClient()){
- client.Timeout=TimeSpan.FromSeconds(12);
- client.DefaultRequestHeaders.Add("Authorization","DeepL-Auth-Key "+key);
- var js=new JavaScriptSerializer();
- string body=js.Serialize(new {text=new[]{input},target_lang=mode==9?"EN-US":"FR"});
- using(var result=await client.PostAsync(key.EndsWith(":fx")?"https://api-free.deepl.com/v2/translate":"https://api.deepl.com/v2/translate",new StringContent(body,Encoding.UTF8,"application/json"),token)){
- if(!result.IsSuccessStatusCode)throw new Exception("DeepL error "+(int)result.StatusCode+". Check your DeepL API key or quota.");
- var parsed=js.DeserializeObject(await result.Content.ReadAsStringAsync()) as Dictionary<string,object>;
- return Clean((string)((Dictionary<string,object>)((object[])parsed["translations"])[0])["text"]);
- }
- }
- }
 }
 
 class Native {
- [DllImport("user32")] public static extern bool RegisterHotKey(IntPtr h,int id,uint mods,uint vk);
- [DllImport("user32")] public static extern bool UnregisterHotKey(IntPtr h,int id);
  [DllImport("user32")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32")] public static extern short GetAsyncKeyState(int key);
  [DllImport("user32")] public static extern uint GetClipboardSequenceNumber();
@@ -211,15 +195,15 @@ class ControlTap {
 class Relay : Form {
  ControlTap tap=new ControlTap();
  NotifyIcon tray=new NotifyIcon();
- TextBox api,deep;
+ TextBox api;
  ComboBox method;
  CheckBox practice,sounds,cleanup;
  bool cleanSpeech=true;
  Label status,keys;
  Button save;
  string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RelayDictation","settings.bin");
- string last="",secret="",translator="";
- int output,mode;
+ string last="",secret="";
+ int output;
  bool test,tone=true,changed,aborted,closing;
  IntPtr target,focus;
  Speech job;
@@ -258,38 +242,35 @@ class Relay : Form {
  Icon=idle;
  Text="Relay | Bilingual dictation";Font=new Font("Segoe UI",10);BackColor=Color.White;
  AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
- ClientSize=new Size(510,598);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
+ ClientSize=new Size(510,528);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
  Line("Relay",20,22,44,true).ForeColor=accent;
  Line("Tap once to record. Tap the same key to finish.",72,11,28,false);
- keys=Line("Right Ctrl   Dictate       F9   English       F10   French",107,11,44,true);
+ keys=Line("Right Ctrl   ·   French and English",107,11,44,true);
  Line("ElevenLabs API key",157,10,24,true);api=Field(182);
- Line("DeepL API key   /   optional for F9 and F10",226,10,24,true);deep=Field(251);
- Line("Insert text using",298,10,24,true);
- method=new ComboBox{Left=28,Top=324,Width=450,DropDownStyle=ComboBoxStyle.DropDownList};
+ Line("Insert text using",228,10,24,true);
+ method=new ComboBox{Left=28,Top=254,Width=450,DropDownStyle=ComboBoxStyle.DropDownList};
  method.Items.AddRange(new string[]{"Unicode typing   /   leaves clipboard untouched","Ctrl + V   /   temporarily uses the clipboard","Copy only   /   paste manually"});method.SelectedIndex=0;Controls.Add(method);
- sounds=new CheckBox{Left=28,Top=367,Width=450,Checked=true,Text="Play start and stop tones"};
- practice=new CheckBox{Left=28,Top=397,Width=460,Text="Test shortcuts with sample text (no mic or network)"};
- cleanup=new CheckBox{Left=28,Top=427,Width=460,Checked=true,Text="Remove fillers, stumbles and false starts"};
+ sounds=new CheckBox{Left=28,Top=297,Width=450,Checked=true,Text="Play start and stop tones"};
+ practice=new CheckBox{Left=28,Top=327,Width=460,Text="Test the shortcut with sample text (no mic or network)"};
+ cleanup=new CheckBox{Left=28,Top=357,Width=460,Checked=true,Text="Remove fillers, stumbles and false starts"};
  Controls.Add(sounds);Controls.Add(practice);Controls.Add(cleanup);
- status=Line("Uses your default mic. Audio goes to ElevenLabs. Translation sends text to DeepL. Stops after 10 minutes.",468,10,58,false);
- save=ActionButton("Save and hide",28,537,175,SaveSettings);
- ActionButton("Copy last",216,537,129,CopyLast);
- ActionButton("Quit",359,537,118,Quit);
+ status=Line("Uses your default mic. Audio goes to ElevenLabs. Stops after 10 minutes.",398,10,58,false);
+ save=ActionButton("Save and hide",28,467,175,SaveSettings);
+ ActionButton("Copy last",216,467,129,CopyLast);
+ ActionButton("Quit",359,467,118,Quit);
  try{
  if(File.Exists(path)){
  var v=Decode(File.ReadAllBytes(path)).Split('\n');
  cleanup.Checked=cleanSpeech=v.Length<6||v[5]!="0";
- api.Text=secret=v[0];deep.Text=translator=v[1];method.SelectedIndex=output=int.Parse(v[2]);sounds.Checked=tone=v[3]=="1";practice.Checked=test=v.Length>4&&v[4]=="1";
+ api.Text=secret=v[0];method.SelectedIndex=output=int.Parse(v[2]);sounds.Checked=tone=v[3]=="1";practice.Checked=test=v.Length>4&&v[4]=="1";
  }
- }catch{status.Text="Could not read saved keys. Enter them again.";}
+ }catch{status.Text="Could not read the saved key. Enter it again.";}
  var menu=new ContextMenuStrip();menu.Items.Add("Settings",null,delegate{OpenSettings();});menu.Items.Add("Copy last",null,delegate{CopyLast();});
  menu.Items.Add("Cancel recording",null,delegate{Abort();});menu.Items.Add("Quit",null,delegate{Quit();});
  tray.ContextMenuStrip=menu;tray.DoubleClick+=delegate{OpenSettings();};tray.Icon=idle;tray.Text="Relay | Ready";tray.Visible=true;
  Shown+=delegate{if(Environment.GetCommandLineArgs().Contains("--tray")&&secret!="")Hide();else api.Focus();};
- var failed=new List<string>();if(!tap.Listen(Handle))failed.Add("Right Ctrl");
- for(int k=9;k<=10;k++)if(!Native.RegisterHotKey(Handle,k,0x4000,(uint)(111+k)))failed.Add("F"+k);
- if(failed.Count>0){keys.Text="Shortcut busy: "+string.Join(", ",failed)+". Close conflicting app and restart Relay.";keys.ForeColor=Color.Firebrick;}
- shortcutsReady=failed.Count==0;
+ shortcutsReady=tap.Listen(Handle);
+ if(!shortcutsReady){keys.Text="Right Ctrl unavailable. Restart Relay.";keys.ForeColor=Color.Firebrick;}
  timer.Tick+=delegate{TickJob();};
  FormClosing+=(s,e)=>{if(!closing&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}};
  }
@@ -297,19 +278,20 @@ class Relay : Form {
  void SaveSettings(){
  if(job!=null)return;
  try{
- string a=api.Text.Trim(),d=deep.Text.Trim();
+ string a=api.Text.Trim();
  if(!practice.Checked&&a==""){status.Text="Enter your ElevenLabs key or choose test mode.";return;}
  Directory.CreateDirectory(Path.GetDirectoryName(path));
- File.WriteAllBytes(path,Protect(a+"\n"+d+"\n"+method.SelectedIndex+"\n"+(sounds.Checked?"1":"0")+"\n"+(practice.Checked?"1":"0")+"\n"+(cleanup.Checked?"1":"0")));
+ // Leave the retired second slot empty to preserve existing preference indexes.
+ File.WriteAllBytes(path,Protect(a+"\n\n"+method.SelectedIndex+"\n"+(sounds.Checked?"1":"0")+"\n"+(practice.Checked?"1":"0")+"\n"+(cleanup.Checked?"1":"0")));
  cleanSpeech=cleanup.Checked;
- secret=a;translator=d;output=method.SelectedIndex;tone=sounds.Checked;test=practice.Checked;
+ secret=a;output=method.SelectedIndex;tone=sounds.Checked;test=practice.Checked;
  SetStatus(test?"Test mode (sample text only)":"Ready");Hide();
  }catch(Exception ex){status.Text=ex.Message;}
  }
  void SetStatus(string s){status.Text=s;tray.Text="Relay | "+s.Substring(0,Math.Min(52,s.Length));}
  void Warn(string s){SetStatus(s);tray.ShowBalloonTip(3500,"Relay",s,ToolTipIcon.Warning);}
  void CopyLast(){try{if(last!="")Clipboard.SetText(last);else Warn("No text yet.");}catch{Warn("Clipboard busy. Try again.");}}
- void Quit(){closing=true;Abort();for(int k=9;k<=10;k++)Native.UnregisterHotKey(Handle,k);tray.Visible=false;tray.Dispose();Close();}
+ void Quit(){closing=true;Abort();tray.Visible=false;tray.Dispose();Close();}
  void Sound(int hz){if(tone)Task.Run(()=>{try{Console.Beep(hz,85);}catch{}});}
  bool Matches(){return target!=IntPtr.Zero&&Native.GetForegroundWindow()==target&&Native.Focus()==focus;}
  void TickJob(){
@@ -323,7 +305,7 @@ class Relay : Form {
  void Stop(){
  if(!recording)return;
  recording=false;Sound(520);tray.Icon=waiting;SetStatus("Processing");
- if(test){fake.TrySetResult(mode==8?"Bonjour, ready to play ?":mode==9?"Hello, ready to play?":"Bonjour, prêt à jouer ?");return;}
+ if(test){fake.TrySetResult("Bonjour, ready to play ?");return;}
  try{mic.Read(job.Feed,true);}catch(Exception ex){aborted=true;job.cancel.Cancel();Warn(ex.Message);}
  finally{mic.Dispose();mic=null;job.audio.CompleteAdding();}
  }
@@ -339,34 +321,27 @@ class Relay : Form {
  if(job==null&&!Visible&&!closing){closing=true;m.Result=new IntPtr(1);BeginInvoke(new Action(Quit));}
  return;
  }
- if(m.Msg==0xff&&tap!=null&&tap.Read(m.LParam))BeginInvoke(new Action(()=>Toggle(8)));
- if(m.Msg==0x312){
- Toggle(m.WParam.ToInt32());return;
- }
+ if(m.Msg==0xff&&tap!=null&&tap.Read(m.LParam))BeginInvoke(new Action(Toggle));
  base.WndProc(ref m);
  }
- void Toggle(int k){
+ void Toggle(){
  if(closing)return;
- if(job==null)BeginJob(k);else if(recording&&k==mode)Stop();
+ if(job==null)BeginJob();else if(recording)Stop();
  }
- async void BeginJob(int k){
+ async void BeginJob(){
  if(Native.GetForegroundWindow()==Handle){Warn("Focus another window first.");return;}
- if(!test&&(secret==""||(k!=8&&translator==""))){OpenSettings();Warn(k!=8&&translator==""?"Translation requires a DeepL API key.":"Enter your ElevenLabs API key.");return;}
- target=Native.GetForegroundWindow();focus=Native.Focus();mode=k;changed=aborted=false;
+ if(!test&&secret==""){OpenSettings();Warn("Enter your ElevenLabs API key.");return;}
+ target=Native.GetForegroundWindow();focus=Native.Focus();changed=aborted=false;
  job=new Speech{Cleanup=cleanSpeech};save.Enabled=false;
  try{
  if(!test)mic=new Capture();else fake=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
  elapsed.Restart();recording=true;timer.Start();Sound(920);tray.Icon=live;
- SetStatus("Recording | "+(k==8?"Right Ctrl":"F"+k)+" to finish");
+ SetStatus("Recording | Right Ctrl to finish");
  string text=test?await fake.Task:await Task.Run(()=>job.Run(secret));
  if(aborted)return;
  if(recording)throw new Exception("Recording ended early. Please try again.");
  if(!test&&(job.loud<6||string.IsNullOrWhiteSpace(text))){Warn("No clear speech. Nothing inserted.");return;}
  last=text;
- if(!test&&mode!=8){
- try{last=await Speech.Translate(text,mode,translator,job.cancel.Token);}
- catch{if(!aborted)Warn("Translation failed. Copy last holds the original. Check DeepL access.");return;}
- }
  if(aborted||string.IsNullOrWhiteSpace(last))return;
  for(int i=0;i<20&&Native.Modified();i++)await Task.Delay(50);
  if(aborted)return;

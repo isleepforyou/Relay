@@ -69,10 +69,10 @@ jobs:
         run: |
           sha256sum Relay.exe Relay-Windows.zip Relay-macOS.zip > SHA256SUMS.txt
           cat > notes.md <<'EOF'
-          **Windows x64** · Download Relay.exe or the Windows ZIP. Tap Right Ctrl to start and again to stop. F9 translates to English and F10 to French. Unsigned, requires .NET Framework 4.8.
+          **Windows x64** · Download Relay.exe or the Windows ZIP. Tap Right Ctrl to start and again to stop. Unsigned, requires .NET Framework 4.8.
 
-          **Mac** · Unzip Relay-macOS.zip and drag Relay.app into Applications. For macOS 13+ on Apple silicon. Ad hoc signed, not notarized. Allow Accessibility and Microphone. Tap Right Option to dictate. Hold Shift or Command while tapping for English or French respectively.
+          **Mac** · Unzip Relay-macOS.zip and drag Relay.app into Applications. For macOS 13+ on Apple silicon. Ad hoc signed, not notarized. Allow Accessibility and Microphone. Tap Right Option to dictate.
 
-          Scribe now cleans up hesitations and false starts by default. To keep those in your transcript, uncheck **Remove fillers, stumbles and false starts** and save. Translation uses a separate DeepL API key.
+          Relay now focuses on bilingual dictation with one shortcut and one ElevenLabs key. Scribe cleans up hesitations and false starts by default. To keep those in your transcript, uncheck **Remove fillers, stumbles and false starts** and save.
           EOF
           gh release create "$GITHUB_REF_NAME" Relay.exe Relay-Windows.zip Relay-macOS.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --title "Relay $GITHUB_REF_NAME" --notes-file notes.md --generate-notes

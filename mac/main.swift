@@ -3,34 +3,15 @@ import AVFoundation
 import Security
 import ApplicationServices
 
-enum Mode: String {
-    case original = "Dictate", english = "English", french = "French"
-    var sample: String {
-        switch self {
-        case .original: return "Bonjour, ready to play ?"
-        case .english: return "Hello, ready to play?"
-        case .french: return "Bonjour, prêt à jouer ?"
-        }
-    }
-}
-
 struct Tap {
-    var pending: (TimeInterval, Mode)?
-    mutating func update(_ key: UInt16, _ flags: NSEvent.ModifierFlags, _ time: TimeInterval) -> Mode? {
-        let previous = pending
+    var pending: TimeInterval?
+    mutating func update(_ key: UInt16, _ flags: NSEvent.ModifierFlags, _ time: TimeInterval) -> Bool {
+        let start = pending
         pending = nil
-        guard key == 61 else { return nil } // right Option
-        let other = flags.intersection([.control, .command, .shift, .function])
-        let mode: Mode
-        switch other {
-        case []: mode = .original
-        case .shift: mode = .english
-        case .command: mode = .french
-        default: return nil
-        }
-        if flags.contains(.option) { pending = (time,mode); return nil }
-        guard let (start,kind) = previous, time - start <= 0.45, kind == mode else { return nil }
-        return mode
+        guard key == 61, flags.intersection([.control, .command, .shift, .function]).isEmpty else { return false }
+        if flags.contains(.option) { pending = time; return false }
+        guard let start = start else { return false }
+        return time - start <= 0.45
     }
 }
 
@@ -51,7 +32,7 @@ enum Vault {
         query[kSecReturnData as String] = true
         var output: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &output)
-        if status == errSecItemNotFound { return ["",""] }
+        if status == errSecItemNotFound { return [""] }
         guard status == errSecSuccess, let data = output as? Data else { throw Failure("Could not read Relay keys from Keychain.") }
         return try JSONDecoder().decode([String].self, from:data)
     }
@@ -68,21 +49,6 @@ enum Vault {
 func clean(_ text: String) -> String {
     text.components(separatedBy:.controlCharacters.union(.newlines)).joined(separator:" ")
         .trimmingCharacters(in:.whitespacesAndNewlines)
-}
-
-func translate(_ text: String, _ mode: Mode, _ key: String) async throws -> String {
-    let host = key.hasSuffix(":fx") ? "api-free.deepl.com" : "api.deepl.com"
-    var req = URLRequest(url: URL(string:"https://\(host)/v2/translate")!, timeoutInterval:15)
-    req.httpMethod = "POST"
-    req.setValue("DeepL-Auth-Key " + key, forHTTPHeaderField:"Authorization")
-    req.setValue("application/json", forHTTPHeaderField:"Content-Type")
-    req.httpBody = try JSONSerialization.data(withJSONObject:["text":[text], "target_lang":mode == .english ? "EN-US" : "FR"] as [String:Any])
-    let (data,response) = try await URLSession.shared.data(for:req)
-    guard (response as? HTTPURLResponse)?.statusCode == 200,
-          let dict = try JSONSerialization.jsonObject(with:data) as? [String:Any],
-          let items = dict["translations"] as? [[String:Any]],
-          let result = items.first?["text"] as? String else { throw Failure("Check DeepL key and quota. Copy Last has the original.") }
-    return clean(result)
 }
 
 struct Segments {
@@ -212,19 +178,18 @@ final class Stream {
 
 @MainActor
 final class App: NSObject, NSApplicationDelegate {
-    let window = NSWindow(contentRect:NSRect(x:0,y:0,width:480,height:405),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+    let window = NSWindow(contentRect:NSRect(x:0,y:0,width:480,height:342),styleMask:[.titled,.closable],backing:.buffered,defer:false)
     let api = NSSecureTextField()
-    let deep = NSSecureTextField()
     let test = NSButton(checkboxWithTitle:"Try sample text without a mic or API key", target:nil, action:nil)
     let cleanup = NSButton(checkboxWithTitle:"Remove fillers, stumbles and false starts", target:nil, action:nil)
     let status = NSTextField(wrappingLabelWithString:"")
     let item = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
     var monitor: Any?
     var tap = Tap()
-    var keys = ["",""]
+    var key = ""
     var practice = false
     var last = ""
-    var mode: Mode?
+    var active = false
     var stream: Stream?
     var target: pid_t = 0
     var changed = false
@@ -241,12 +206,10 @@ final class App: NSObject, NSApplicationDelegate {
         }
         let title = NSTextField(labelWithString:"Tap Right Option to start and stop")
         title.font = .boldSystemFont(ofSize:19)
-        add(title,352,30)
-        add(NSTextField(labelWithString:"Hold Shift for English or Command for French while tapping."),325)
-        add(NSTextField(labelWithString:"ElevenLabs API key"),285)
-        add(api,258)
-        add(NSTextField(labelWithString:"DeepL API key (optional for translation)"),222)
-        add(deep,195)
+        add(title,289,30)
+        add(NSTextField(labelWithString:"Dictate in French, English or both."),262)
+        add(NSTextField(labelWithString:"ElevenLabs API key"),222)
+        add(api,195)
         add(test,166)
         add(cleanup,139)
         add(status,66,70)
@@ -259,8 +222,8 @@ final class App: NSObject, NSApplicationDelegate {
         item.menu = menu
         ready()
         do {
-            let pair = try Vault.load()
-            if pair.count == 2 { keys = pair; api.stringValue = keys[0]; deep.stringValue = keys[1] }
+            key = try Vault.load().first ?? ""
+            api.stringValue = key
         } catch { status.stringValue = error.localizedDescription }
         practice = UserDefaults.standard.bool(forKey:"practice")
         test.state = practice ? .on : .off
@@ -269,7 +232,7 @@ final class App: NSObject, NSApplicationDelegate {
         show()
     }
     @objc func switched() {
-        if mode != nil && NSWorkspace.shared.frontmostApplication?.processIdentifier != target { changed = true }
+        if active && NSWorkspace.shared.frontmostApplication?.processIdentifier != target { changed = true }
     }
     @objc func show() {
         NSApp.activate(ignoringOtherApps:true)
@@ -278,14 +241,14 @@ final class App: NSObject, NSApplicationDelegate {
     }
     func ready() {
         item.button?.title = "Relay"
-        status.stringValue = "Audio goes to ElevenLabs. Translation sends text to DeepL. Allow Accessibility for shortcuts and typing. Stops after 10 minutes."
+        status.stringValue = "Audio goes to ElevenLabs. Allow Accessibility for shortcuts and typing. Stops after 10 minutes."
     }
     @objc func save() {
-        guard mode == nil else { status.stringValue = "Finish recording first."; return }
-        let pair = [api.stringValue,deep.stringValue].map { $0.trimmingCharacters(in:.whitespacesAndNewlines) }
+        guard !active else { status.stringValue = "Finish recording first."; return }
+        let newKey = api.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
         let trial = test.state == .on
-        if !trial && pair[0].isEmpty { status.stringValue = "Enter an ElevenLabs key or use sample text."; return }
-        do { if pair != keys { try Vault.save(pair); keys = pair } }
+        if !trial && newKey.isEmpty { status.stringValue = "Enter an ElevenLabs key or use sample text."; return }
+        do { if newKey != key { try Vault.save([newKey]); key = newKey } }
         catch { status.stringValue = error.localizedDescription; return }
         practice = trial
         UserDefaults.standard.set(trial,forKey:"practice")
@@ -308,7 +271,7 @@ final class App: NSObject, NSApplicationDelegate {
             monitor = NSEvent.addGlobalMonitorForEvents(matching:[.flagsChanged,.keyDown,.leftMouseDown,.rightMouseDown,.otherMouseDown]) { [weak self] event in
                 guard let self = self else { return }
                 guard event.type == .flagsChanged else { self.tap.pending = nil; return }
-                if let kind = self.tap.update(event.keyCode,event.modifierFlags,event.timestamp) { self.toggle(kind) }
+                if self.tap.update(event.keyCode,event.modifierFlags,event.timestamp) { self.toggle() }
             }
         }
         guard monitor != nil else { status.stringValue = "Cannot monitor shortcuts. Check Accessibility and relaunch."; return }
@@ -324,7 +287,7 @@ final class App: NSObject, NSApplicationDelegate {
         stream?.done = nil
         stream?.finish(.failure(Failure("Cancelled")))
         stream = nil
-        mode = nil
+        active = false
         busy = false
         ready()
     }
@@ -335,30 +298,26 @@ final class App: NSObject, NSApplicationDelegate {
         AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(),kAXFocusedUIElementAttribute as CFString,&element)
         return element
     }
-    func toggle(_ kind: Mode) {
+    func toggle() {
         guard !busy else { return }
-        if let current = mode {
-            if current == kind { stop() }
-            return
-        }
-        if !practice && kind != .original && keys[1].isEmpty { warn("Enter a DeepL API key to translate."); return }
+        if active { stop(); return }
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, pid != ProcessInfo.processInfo.processIdentifier else { return }
         target = pid
         focused = focus()
         changed = false
-        mode = kind
+        active = true
         generation += 1
         let id = generation
-        item.button?.title = "● " + kind.rawValue
+        item.button?.title = "● Recording"
         if !practice {
-            let session = Stream(keys[0],cleanup: !UserDefaults.standard.bool(forKey:"verbatim"))
+            let session = Stream(key,cleanup: !UserDefaults.standard.bool(forKey:"verbatim"))
             stream = session
             session.done = { [weak self] result in
                 guard let self = self, self.generation == id else { return }
                 let partial = clean(self.stream?.text.joined(separator:" ") ?? "")
                 self.stream = nil
                 switch result {
-                case .success(let value): self.deliver(value,kind,id)
+                case .success(let value): self.deliver(value,id)
                 case .failure(let err):
                     if !partial.isEmpty {
                         self.last = partial
@@ -373,21 +332,16 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
     func stop() {
-        guard let kind = mode else { return }
+        guard active else { return }
         busy = true
         item.button?.title = "Relay…"
-        if practice { deliver(kind.sample,kind,generation) } else { stream?.stop() }
+        if practice { deliver("Bonjour, ready to play ?",generation) } else { stream?.stop() }
     }
-    func deliver(_ text:String,_ kind:Mode,_ id:Int) {
+    func deliver(_ text:String,_ id:Int) {
         guard !text.isEmpty else { warn("No clear speech."); return }
         last = text
         Task { @MainActor in
             do {
-                if !practice && kind != .original {
-                    let result = try await translate(text,kind,keys[1])
-                    guard id == generation else { return }
-                    last = result
-                }
                 for _ in 0..<20 {
                     if NSEvent.modifierFlags.intersection([.command,.shift,.option,.control]).isEmpty { break }
                     try await Task.sleep(nanoseconds:50_000_000)
@@ -423,12 +377,12 @@ func checkShortcuts() {
     precondition(parts.end() && parts.pending == 11)
     precondition(!parts.add(18*32000) && parts.add(6400,silent:true))
     var tap = Tap()
-    for (flags,mode): (NSEvent.ModifierFlags,Mode) in [([],.original),(.shift,.english),(.command,.french)] {
-        precondition(tap.update(61,flags.union(.option),0) == nil)
-        precondition(tap.update(61,flags,0.1) == mode)
+    precondition(!tap.update(61,.option,0) && tap.update(61,[],0.1))
+    for flags: NSEvent.ModifierFlags in [.shift,.command,.control] {
+        precondition(!tap.update(61,flags.union(.option),0))
+        precondition(!tap.update(61,flags,0.1))
     }
-    _ = tap.update(61,.option,0)
-    precondition(tap.update(61,[],1) == nil)
+    precondition(!tap.update(61,.option,0) && !tap.update(61,[],1))
     precondition(clean("déjà\nready") == "déjà ready")
     print("Mac shortcut and text checks passed")
 }

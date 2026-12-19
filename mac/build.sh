@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 app="outputs/Relay.app"
 mkdir -p "$app/Contents/MacOS" work
-version="${1:-0.4.0}"
+version="${1:-0.5.0}"
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
