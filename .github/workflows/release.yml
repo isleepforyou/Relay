@@ -73,6 +73,6 @@ jobs:
 
           **Mac** · Unzip Relay-macOS.zip and drag Relay.app into Applications. For macOS 13+ on Apple silicon. Ad hoc signed, not notarized. Allow Accessibility and Microphone. Tap Right Option to dictate.
 
-          Relay now focuses on bilingual dictation with one shortcut and one ElevenLabs key. Scribe cleans up hesitations and false starts by default. To keep those in your transcript, uncheck **Remove fillers, stumbles and false starts** and save.
+          On Mac, paste the key with Command + V or the Paste button. Keep **Open in background at login** checked and save once. On Windows, a Startup shortcut with the argument `--tray` opens Relay in the notification area.
           EOF
           gh release create "$GITHUB_REF_NAME" Relay.exe Relay-Windows.zip Relay-macOS.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --title "Relay $GITHUB_REF_NAME" --notes-file notes.md --generate-notes

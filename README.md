@@ -8,7 +8,9 @@ Relay types French and English dictation into the active window. Tap Right Ctrl 
 
 [Download the Mac app](https://github.com/isleepforyou/Relay/releases/latest/download/Relay-macOS.zip) for Apple silicon. Unzip it, drag Relay.app to Applications and open it. This app has an ad hoc signature and no Apple notarization. If Gatekeeper blocks opening, review [Apple’s instructions](https://support.apple.com/en-us/102445) and verify the archive against SHA256SUMS.txt before deciding whether to trust it.
 
-Enter the ElevenLabs key, or select sample text mode. Save and allow Accessibility for shortcut detection and typing. Return to settings and save again after granting access. Allow microphone access for live speech. If necessary quit and reopen after changing permissions. Your key is stored in your login Keychain. Use the Relay menu bar item for settings, cancellation, or Copy Last.
+Copy your ElevenLabs key and click **Paste** or press **Command + V** in the secure field. The key is stored in your Mac login Keychain when you save. Your Windows settings are separate. Sample text mode works without a key.
+
+Leave **Open in background at login** checked and click **Save and hide**. Allow Accessibility for shortcut detection and typing, then save again. Allow microphone access for live speech. If macOS requests approval, check System Settings → General → Login Items. After setup Relay starts in the menu bar with the shortcut ready. Open Settings from the Relay menu to change the login option. The microphone stays off until you start dictation.
 
 - Tap **Right Option** briefly to start, then again to finish.
 - Tap within 450 ms and release modifiers before insertion. The menu bar shows the recording mode. Try Notes first. Use Copy Last if an app ignores Unicode typing. Avoid sensitive fields. Focus checks cannot detect every field change.
@@ -20,7 +22,9 @@ To build on a Mac with Xcode command line tools, run `bash mac/build.sh`. It bui
 
 From a Git checkout, run `.\build.ps1` in Windows PowerShell to run the offline checks and create `outputs\Relay-Windows.zip`. The source is in `src\Relay.cs`.
 
-Run Relay.exe on Windows 10 or 11 with .NET Framework 4.8. This portable build is unsigned. It uses the Windows default microphone and does not install drivers, start at login, or require administrator access.
+Run Relay.exe on Windows 10 or 11 with .NET Framework 4.8. This portable build is unsigned. It uses the Windows default microphone and does not install drivers or require administrator access.
+
+To start in the notification area at sign-in, add a per-user Startup shortcut to the installed Relay.exe with the argument `--tray`. The shortcut uses the existing saved key. Remove that shortcut to stop automatic launch. The portable executable alone does not create a startup entry.
 
 ## Try it without a key
 

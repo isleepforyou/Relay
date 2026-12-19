@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import AVFoundation
 import Security
 import ApplicationServices
@@ -177,8 +178,24 @@ final class Stream {
 }
 
 @MainActor
+final class SettingsWindow: NSWindow {
+    var pasteKey: (() -> Void)?
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "v",
+           let editor = firstResponder as? NSTextView, editor.isFieldEditor,
+           let pasteKey = pasteKey {
+            pasteKey()
+            return true
+        }
+        return super.performKeyEquivalent(with:event)
+    }
+}
+
+@MainActor
 final class App: NSObject, NSApplicationDelegate {
-    let window = NSWindow(contentRect:NSRect(x:0,y:0,width:480,height:342),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+    let window = SettingsWindow(contentRect:NSRect(x:0,y:0,width:480,height:372),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+    let login = NSButton(checkboxWithTitle:"Open in background at login",target:nil,action:nil)
     let api = NSSecureTextField()
     let test = NSButton(checkboxWithTitle:"Try sample text without a mic or API key", target:nil, action:nil)
     let cleanup = NSButton(checkboxWithTitle:"Remove fillers, stumbles and false starts", target:nil, action:nil)
@@ -206,12 +223,18 @@ final class App: NSObject, NSApplicationDelegate {
         }
         let title = NSTextField(labelWithString:"Tap Right Option to start and stop")
         title.font = .boldSystemFont(ofSize:19)
-        add(title,289,30)
-        add(NSTextField(labelWithString:"Dictate in French, English or both."),262)
-        add(NSTextField(labelWithString:"ElevenLabs API key"),222)
-        add(api,195)
-        add(test,166)
-        add(cleanup,139)
+        add(title,319,30)
+        add(NSTextField(labelWithString:"Dictate in French, English or both."),292)
+        add(NSTextField(labelWithString:"ElevenLabs API key"),252)
+        add(api,225)
+        api.frame.size.width = 336
+        let paste = NSButton(title:"Paste",target:self,action:#selector(pasteKey))
+        paste.frame = NSRect(x:368,y:223,width:88,height:30)
+        window.contentView?.addSubview(paste)
+        window.pasteKey = { [weak self] in self?.pasteKey() }
+        add(test,196)
+        add(cleanup,169)
+        add(login,139)
         add(status,66,70)
         add(NSButton(title:"Save and hide",target:self,action:#selector(save)),24,34)
         let menu = NSMenu()
@@ -229,7 +252,45 @@ final class App: NSObject, NSApplicationDelegate {
         test.state = practice ? .on : .off
         cleanup.state = UserDefaults.standard.bool(forKey:"verbatim") ? .off : .on
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(switched),name:NSWorkspace.didActivateApplicationNotification,object:nil)
+        let configured = UserDefaults.standard.bool(forKey:"loginConfigured")
+        login.state = !configured || SMAppService.mainApp.status == .enabled || SMAppService.mainApp.status == .requiresApproval ? .on : .off
+        if configured && (practice || !key.isEmpty) && AXIsProcessTrusted() &&
+            (practice || AVCaptureDevice.authorizationStatus(for:.audio) == .authorized) && listen() {
+            return
+        }
         show()
+    }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        show()
+        return true
+    }
+    @objc func pasteKey() {
+        guard let value = NSPasteboard.general.string(forType:.string)?.trimmingCharacters(in:.whitespacesAndNewlines),
+              !value.isEmpty, !value.contains(where: { $0.isWhitespace }) else {
+            status.stringValue = "Copy just the ElevenLabs API key and try again."
+            return
+        }
+        window.makeFirstResponder(nil)
+        api.stringValue = value
+        status.stringValue = "Key pasted. Choose Save and hide to store it in Keychain."
+    }
+    func configureLogin() -> String? {
+        let service = SMAppService.mainApp
+        do {
+            if login.state == .on {
+                if service.status != .enabled && service.status != .requiresApproval { try service.register() }
+                if service.status == .requiresApproval {
+                    return "Approve Relay in System Settings → General → Login Items, then save again."
+                }
+                guard service.status == .enabled else { return "Check Login Items in System Settings or uncheck Open in background." }
+            } else if service.status == .enabled || service.status == .requiresApproval {
+                try service.unregister()
+            }
+            UserDefaults.standard.set(true,forKey:"loginConfigured")
+            return nil
+        } catch {
+            return "Move Relay to Applications and retry, or uncheck Open in background and add Relay in System Settings → General → Login Items."
+        }
     }
     @objc func switched() {
         if active && NSWorkspace.shared.frontmostApplication?.processIdentifier != target { changed = true }
@@ -267,6 +328,13 @@ final class App: NSObject, NSApplicationDelegate {
             }
             return
         }
+        guard listen() else { status.stringValue = "Cannot monitor shortcuts. Check Accessibility and relaunch."; return }
+        if let error = configureLogin() { status.stringValue = error; return }
+        ready()
+        window.orderOut(nil)
+        NSApp.hide(nil)
+    }
+    func listen() -> Bool {
         if monitor == nil {
             monitor = NSEvent.addGlobalMonitorForEvents(matching:[.flagsChanged,.keyDown,.leftMouseDown,.rightMouseDown,.otherMouseDown]) { [weak self] event in
                 guard let self = self else { return }
@@ -274,10 +342,7 @@ final class App: NSObject, NSApplicationDelegate {
                 if self.tap.update(event.keyCode,event.modifierFlags,event.timestamp) { self.toggle() }
             }
         }
-        guard monitor != nil else { status.stringValue = "Cannot monitor shortcuts. Check Accessibility and relaunch."; return }
-        ready()
-        window.orderOut(nil)
-        NSApp.hide(nil)
+        return monitor != nil
     }
     @objc func copyLast() {
         if !last.isEmpty { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(last,forType:.string) }
