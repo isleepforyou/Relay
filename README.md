@@ -1,5 +1,7 @@
 # Relay for Windows x64
 
+[Download Relay.exe](https://github.com/isleepforyou/Relay/releases/latest/download/Relay.exe) · [All releases and checksums](https://github.com/isleepforyou/Relay/releases)
+
 Relay types French and English dictation into the active window. F8 preserves both languages, F9 translates to English and F10 translates to French.
 
 From a Git checkout, run `.\build.ps1` in Windows PowerShell to run the offline checks and create `outputs\Relay-Windows.zip`. The source is in `src\Relay.cs`.
@@ -31,6 +33,8 @@ Tap the same function key twice per message. Other Relay hotkeys are ignored whi
 - Keys and preferences are encrypted with Windows CurrentUser DPAPI in %LOCALAPPDATA%\RelayDictation\settings.bin. Other programs running as you may decrypt them. Relay saves no recordings or transcript files. To remove, quit, delete that settings file and remove the portable files. Revoke unused keys at the provider.
 
 ## Build from source in PowerShell
+
+To publish a new version, push the tested commit to main, then create and push a new version tag. For example, run `git tag v0.1.1` followed by `git push origin v0.1.1`. GitHub Actions runs the offline checks and builds the Windows release from that tag. Use a fresh tag for each version.
 
 From the folder containing Relay.cs run
 

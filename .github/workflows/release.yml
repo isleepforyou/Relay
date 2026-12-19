@@ -1,0 +1,42 @@
+name: Release Relay for Windows
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Test and build the portable app
+        shell: pwsh
+        run: ./build.ps1
+
+      - name: Publish the executable, portable archive and SHA-256 checksums
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: outputs
+        run: |
+          $files = @('Relay.exe', 'Relay-Windows.zip')
+          Get-FileHash -Algorithm SHA256 -Path $files | ForEach-Object {
+            '{0}  {1}' -f $_.Hash.ToLowerInvariant(), (Split-Path $_.Path -Leaf)
+          } | Set-Content SHA256SUMS.txt -Encoding ascii
+          $notes = @'
+          Download **Relay.exe** for Windows 10 or 11 x64. No installation required. This build is unsigned and requires .NET Framework 4.8.
+
+          To try it without an API key, enable test mode, save, then tap F8 twice in Notepad. For live dictation, enter an ElevenLabs key and turn off test mode. F9 and F10 use a separate DeepL key for English and French translation.
+
+          **Relay-Windows.zip** includes the same executable, setup instructions and C# app source.
+          '@
+          gh release create $env:GITHUB_REF_NAME @files SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --verify-tag --title "Relay $env:GITHUB_REF_NAME" --notes $notes --generate-notes
+          if ($LASTEXITCODE) { throw 'GitHub release failed.' }
