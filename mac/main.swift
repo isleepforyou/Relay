@@ -139,9 +139,16 @@ final class Stream {
         receive()
         try engine.start()
     }
+    private static let header = Data(#"{"message_type":"input_audio_chunk","sample_rate":16000,"audio_base_64":""#.utf8)
+    private static let more = Data(#"","commit":false}"#.utf8)
+    private static let finalFrame = Data(#"","commit":true}"#.utf8)
     static func packet(_ data: Data, _ commit: Bool) -> String {
-        // Only a Boolean and standard Base64 are interpolated. Neither needs escaping.
-        #"{"message_type":"input_audio_chunk","sample_rate":16000,"commit":\#(commit),"audio_base_64":"\#(data.base64EncodedString())"}"#
+        // Standard Base64 has neither quotes nor backslashes, so it is safe inside a JSON string.
+        var bytes = Data(capacity:header.count + 4*((data.count+2)/3) + more.count)
+        bytes.append(header)
+        bytes.append(data.base64EncodedData())
+        bytes.append(commit ? finalFrame : more)
+        return String(decoding:bytes,as:UTF8.self)
     }
     func send(_ data: Data, _ commit: Bool) {
         socket.send(.string(Self.packet(data,commit))) { [weak self] error in
@@ -271,10 +278,10 @@ final class App: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--idle-metrics") {
             // Isolated smoke test. Never read Keychain or ask for permissions on CI.
             let listening = listen()
-            DispatchQueue.main.asyncAfter(deadline:.now()+2) {
+            DispatchQueue.main.asyncAfter(deadline:.now()+4) {
                 let start = clock()
                 let wall = ProcessInfo.processInfo.systemUptime
-                DispatchQueue.main.asyncAfter(deadline:.now()+15) {
+                DispatchQueue.main.asyncAfter(deadline:.now()+35) {
                     let used = Double(clock()-start)/Double(CLOCKS_PER_SEC)
                     let duration = ProcessInfo.processInfo.systemUptime-wall
                     precondition(!self.active && self.stream == nil && self.deadline == nil && !self.window.isVisible)
@@ -517,11 +524,15 @@ func checkShortcuts() {
         }
         print("Relay encoding \(label): \(Double(clock()-start)/Double(CLOCKS_PER_SEC)) CPU seconds for 6000 frames, \(bytes) bytes")
     }
-    measure("baseline") { data,commit in
+    func baseline(_ data:Data,_ commit:Bool) -> String {
         let packet: [String:Any] = ["message_type":"input_audio_chunk","sample_rate":16000,"commit":commit,"audio_base_64":data.base64EncodedString()]
         return String(decoding:try! JSONSerialization.data(withJSONObject:packet),as:UTF8.self)
     }
-    measure("optimized",Stream.packet)
+    for round in 0..<3 {
+        if round == 1 { measure("optimized",Stream.packet) }
+        measure("baseline",baseline)
+        if round != 1 { measure("optimized",Stream.packet) }
+    }
 }
 
 @main
