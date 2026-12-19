@@ -64,12 +64,14 @@ class Capture : IDisposable {
 }
 class Segments {
  public const int LimitSeconds=600;
- int bytes;
+ int bytes,quiet;
  public int Pending {get;private set;}
- public bool Add(int size){
+ public bool Add(int size,bool silent=false){
  bytes+=size;
- if(bytes<25*32000)return false;
- Pending++;bytes=0;return true;
+ quiet=silent?quiet+size:0;
+ // Prefer a 200 ms pause after 18 seconds. Stay below Scribe's automatic commit.
+ if(bytes<30*32000&&(bytes<18*32000||quiet<6400))return false;
+ Pending++;bytes=quiet=0;return true;
  }
  public bool End(){
  if(bytes==0)return false;
@@ -132,7 +134,7 @@ class Speech {
  byte[] b;
  if(reply.IsCompleted){parts.Add(await reply);segments.Received();reply=Receive(socket,ct);}
  if(!audio.TryTake(out b,80,ct)){if(audio.IsCompleted)break;continue;}
- await socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(Packet(b,segments.Add(b.Length)))),WebSocketMessageType.Text,true,ct);
+ await socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(Packet(b,segments.Add(b.Length,Active(b)==0)))),WebSocketMessageType.Text,true,ct);
  }
  cancel.CancelAfter(20000);
  if(segments.End())await socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(Packet(new byte[6400],true))),WebSocketMessageType.Text,true,ct);

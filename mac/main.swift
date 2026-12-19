@@ -88,15 +88,18 @@ func translate(_ text: String, _ mode: Mode, _ key: String) async throws -> Stri
 struct Segments {
     static let limit = 600
     var bytes = 0
+    var quiet = 0
     var pending = 0
-    mutating func add(_ size: Int) -> Bool {
+    mutating func add(_ size: Int, silent: Bool = false) -> Bool {
         bytes += size
-        if bytes < 25*32000 { return false }
+        quiet = silent ? quiet + size : 0
+        if bytes < 30*32000 && (bytes < 18*32000 || quiet < 6400) { return false }
         return end()
     }
     mutating func end() -> Bool {
         guard bytes > 0 else { return false }
         bytes = 0
+        quiet = 0
         pending += 1
         return true
     }
@@ -145,7 +148,7 @@ final class Stream {
             DispatchQueue.main.async {
                 guard let self = self, !self.ended else { return }
                 if loud { self.active += count }
-                self.send(data,self.segments.add(data.count))
+                self.send(data,self.segments.add(data.count,silent: !loud))
             }
         }
         installed = true
@@ -415,9 +418,10 @@ final class App: NSObject, NSApplicationDelegate {
 func checkShortcuts() {
     var parts = Segments()
     for _ in 0..<3000 { _ = parts.add(3200) }
-    precondition(Segments.limit > 300 && parts.pending == 12 && !parts.end())
+    precondition(Segments.limit > 300 && parts.pending == 10 && !parts.end())
     _ = parts.add(3200)
-    precondition(parts.end() && parts.pending == 13)
+    precondition(parts.end() && parts.pending == 11)
+    precondition(!parts.add(18*32000) && parts.add(6400,silent:true))
     var tap = Tap()
     for (flags,mode): (NSEvent.ModifierFlags,Mode) in [([],.original),(.shift,.english),(.command,.french)] {
         precondition(tap.update(61,flags.union(.option),0) == nil)

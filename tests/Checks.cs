@@ -9,11 +9,12 @@ class Checks {
  Verify(new Speech{Cleanup=false}.SessionUrl==Speech.Endpoint,"original speech opt-out");
  var segments=new Segments();
  for(int i=0;i<3000;i++)segments.Add(3200);
- Verify(Segments.LimitSeconds>300&&segments.Pending==12&&!segments.End(),"five-minute stream, no duplicate ending");
+ Verify(Segments.LimitSeconds>300&&segments.Pending==10&&!segments.End(),"five-minute stream, no duplicate ending");
  segments.Add(3200);
- Verify(segments.End()&&segments.Pending==13,"short final segment");
- for(int i=0;i<13;i++)segments.Received();
+ Verify(segments.End()&&segments.Pending==11,"short final segment");
+ for(int i=0;i<11;i++)segments.Received();
  Verify(segments.Pending==0,"all segments received");
+ Verify(!segments.Add(18*32000)&&!segments.Add(3200,true)&&segments.Add(3200,true),"commit at a pause");
  var tap=new ControlTap();
  Verify(!tap.Update(true,false,false,1)&&tap.Update(true,true,false,110),"Right Ctrl tap");
  tap.Update(true,false,false,200);tap.Update(false,false,false,220);
