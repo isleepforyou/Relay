@@ -384,7 +384,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 }
 
-if CommandLine.arguments.contains("--check") {
+func checkShortcuts() {
     var tap = Tap()
     for (flags,mode): (NSEvent.ModifierFlags,Mode) in [([],.original),(.shift,.english),(.command,.french)] {
         precondition(tap.update(61,flags.union(.option),0) == nil)
@@ -394,10 +394,16 @@ if CommandLine.arguments.contains("--check") {
     precondition(tap.update(61,[],1) == nil)
     precondition(clean("déjà\nready") == "déjà ready")
     print("Mac shortcut and text checks passed")
-} else {
-    let app = NSApplication.shared
-    let delegate = App()
-    app.delegate = delegate
-    app.setActivationPolicy(.accessory)
-    app.run()
+}
+
+@main
+enum RelayMain {
+    @MainActor static func main() {
+        if CommandLine.arguments.contains("--check") { checkShortcuts(); return }
+        let app = NSApplication.shared
+        let delegate = App()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        withExtendedLifetime(delegate) { app.run() }
+    }
 }

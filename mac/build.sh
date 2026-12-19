@@ -20,7 +20,7 @@ cat > "$app/Contents/Info.plist" <<EOF
 EOF
 plutil -lint "$app/Contents/Info.plist"
 for cpu in arm64 x86_64; do
-    xcrun swiftc -swift-version 5 -O -target "$cpu-apple-macosx13.0" mac/main.swift -o "work/Relay-$cpu"
+    xcrun swiftc -parse-as-library -swift-version 5 -O -target "$cpu-apple-macosx13.0" mac/main.swift -o "work/Relay-$cpu"
 done
 bin="$app/Contents/MacOS/Relay"
 lipo -create work/Relay-arm64 work/Relay-x86_64 -output "$bin"
