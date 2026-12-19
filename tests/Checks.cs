@@ -5,6 +5,8 @@ using System.Collections.Generic;
 class Checks {
  static void Verify(bool ok,string label){if(!ok)throw new Exception(label);Console.WriteLine("PASS "+label);}
  public static void Main(){
+ Verify(new Speech().SessionUrl.Contains("&no_verbatim=true"),"clean speech by default");
+ Verify(new Speech{Cleanup=false}.SessionUrl==Speech.Endpoint,"original speech opt-out");
  var segments=new Segments();
  for(int i=0;i<3000;i++)segments.Add(3200);
  Verify(Segments.LimitSeconds>300&&segments.Pending==12&&!segments.End(),"five-minute stream, no duplicate ending");

@@ -110,8 +110,8 @@ final class Stream {
     var installed = false
     var text = [String]()
     var done: ((Result<String,Error>) -> Void)?
-    init(_ key: String) {
-        let url = URL(string:"wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=scribe_v3_live&audio_format=pcm_16000&multilang_mode=true&commit_strategy=manual")!
+    init(_ key: String, cleanup: Bool) {
+        let url = URL(string:"wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=scribe_v3_live&audio_format=pcm_16000&multilang_mode=true&commit_strategy=manual" + (cleanup ? "&no_verbatim=true" : ""))!
         var request = URLRequest(url:url)
         request.setValue(key,forHTTPHeaderField:"xi-api-key")
         socket = URLSession.shared.webSocketTask(with:request)
@@ -213,6 +213,7 @@ final class App: NSObject, NSApplicationDelegate {
     let api = NSSecureTextField()
     let deep = NSSecureTextField()
     let test = NSButton(checkboxWithTitle:"Try sample text without a mic or API key", target:nil, action:nil)
+    let cleanup = NSButton(checkboxWithTitle:"Remove fillers, stumbles and false starts", target:nil, action:nil)
     let status = NSTextField(wrappingLabelWithString:"")
     let item = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
     var monitor: Any?
@@ -243,8 +244,9 @@ final class App: NSObject, NSApplicationDelegate {
         add(api,258)
         add(NSTextField(labelWithString:"DeepL API key (optional for translation)"),222)
         add(deep,195)
-        add(test,155)
-        add(status,75,72)
+        add(test,166)
+        add(cleanup,139)
+        add(status,66,70)
         add(NSButton(title:"Save and hide",target:self,action:#selector(save)),24,34)
         let menu = NSMenu()
         for (title,action) in [("Settings…",#selector(show)),("Copy Last",#selector(copyLast)),("Cancel Recording",#selector(cancel)),("Quit Relay",#selector(quit))] {
@@ -259,6 +261,7 @@ final class App: NSObject, NSApplicationDelegate {
         } catch { status.stringValue = error.localizedDescription }
         practice = UserDefaults.standard.bool(forKey:"practice")
         test.state = practice ? .on : .off
+        cleanup.state = UserDefaults.standard.bool(forKey:"verbatim") ? .off : .on
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(switched),name:NSWorkspace.didActivateApplicationNotification,object:nil)
         show()
     }
@@ -283,6 +286,7 @@ final class App: NSObject, NSApplicationDelegate {
         catch { status.stringValue = error.localizedDescription; return }
         practice = trial
         UserDefaults.standard.set(trial,forKey:"practice")
+        UserDefaults.standard.set(cleanup.state == .off,forKey:"verbatim")
         let options = ["AXTrustedCheckOptionPrompt":true] as CFDictionary
         guard AXIsProcessTrustedWithOptions(options) else {
             status.stringValue = "Enable Relay under Privacy & Security → Accessibility, then return and save again. Relaunch if needed."
@@ -344,7 +348,7 @@ final class App: NSObject, NSApplicationDelegate {
         let id = generation
         item.button?.title = "● " + kind.rawValue
         if !practice {
-            let session = Stream(keys[0])
+            let session = Stream(keys[0],cleanup: !UserDefaults.standard.bool(forKey:"verbatim"))
             stream = session
             session.done = { [weak self] result in
                 guard let self = self, self.generation == id else { return }

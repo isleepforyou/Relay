@@ -37,7 +37,7 @@ class ServiceCheck {
   using(var ws=new ClientWebSocket())
   using(var timeout=new CancellationTokenSource(12000)){
    ws.Options.SetRequestHeader("xi-api-key",fields[0]);
-   await ws.ConnectAsync(new Uri(Speech.Endpoint),timeout.Token);
+   await ws.ConnectAsync(new Uri(new Speech{Cleanup=fields.Length<6||fields[5]!="0"}.SessionUrl),timeout.Token);
    var bytes=new byte[32768];
    var msg=await ws.ReceiveAsync(new ArraySegment<byte>(bytes),timeout.Token);
    var content=js.Deserialize<Dictionary<string,object>>(Encoding.UTF8.GetString(bytes,0,msg.Count));

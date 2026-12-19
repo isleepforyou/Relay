@@ -35,7 +35,14 @@ Run Relay.exe on Windows 10 or 11 with .NET Framework 4.8. This portable build i
 
 Create an [ElevenLabs API key](https://elevenlabs.io/app/settings/api-keys) with speech-to-text access. Paste it into Relay, uncheck test mode and click Save and hide. Right Ctrl preserves the spoken languages. Scribe v3 Live uses multilingual mode. No glossary or transcript editing add-ons are enabled.
 
-For F9 (English) or F10 (French), also enter a [DeepL API key](https://www.deepl.com/your-account/keys). Relay routes keys ending in :fx to the Free endpoint and other keys to Pro. Translation uses automatic source detection on the whole transcript. A few embedded words may remain untranslated, particularly when the main language already matches the target. DeepL billing is separate.
+**Remove fillers, stumbles and false starts** is enabled by default on both platforms, including upgrades. It asks Scribe to clean up the speech before inserting or translating it. It can miss some hesitations or remove intended repetitions. Turn it off and save before recording when exact wording matters.
+
+### Optional translation
+
+1. Sign up for [DeepL API Developer](https://www.deepl.com/en/signup?cta=checkout&is_api=true&productId=api-developer) or use your existing API plan. Relay only sends text to DeepL. Check the [current allowance](https://support.deepl.com/hc/en-us/articles/360021200939-DeepL-API-plans).
+2. In [API Keys & Limits](https://app.deepl.com/your-account/keys), choose **Create key**, name it Relay, confirm and copy it.
+3. Open Relay settings from the system tray or Mac menu bar. Paste into **DeepL API key** and choose **Save and hide**. Keep your ElevenLabs key in the first field.
+4. On Windows, try F9 with a French sentence for English output, then F10 with English for French. Right Ctrl still uses only ElevenLabs. On Mac use the shortcuts above. Translation detects the source language of the whole transcript, so embedded words can remain untranslated.
 
 Tap the same shortcut twice per message. Other Relay hotkeys are ignored while recording. Escape and Enter remain untouched. Release modifiers before insertion. The red tray icon means recording, orange means processing and teal means idle. Recording stops and processes after 10 minutes. To discard, right-click the tray icon and choose Cancel recording. Closing settings hides the window. Quit exits and releases F9 and F10.
 
