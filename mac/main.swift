@@ -187,7 +187,7 @@ final class Stream {
     func stop() {
         ended = true
         stopMic()
-        if active < 1920 { finish(.failure(Failure("No clear speech detected."))); return }
+        if active < 1920 { finish(.success("")); return }
         if segments.end() { send(Data(count:6400),true) }
         if segments.pending == 0 { finish(.success(clean(text.joined(separator:" ")))); return }
         timeout = Timer.scheduledTimer(withTimeInterval:15,repeats:false) { [weak self] _ in
@@ -474,7 +474,7 @@ final class App: NSObject, NSApplicationDelegate {
         if practice { deliver("Bonjour, ready to play ?",generation) } else { stream?.stop() }
     }
     func deliver(_ text:String,_ id:Int) {
-        guard !text.isEmpty else { warn("No clear speech."); return }
+        guard !text.isEmpty else { cancel(); return }
         last = text
         Task { @MainActor in
             do {

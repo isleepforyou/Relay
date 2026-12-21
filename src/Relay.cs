@@ -346,7 +346,7 @@ class Relay : Form {
  string text=test?await fake.Task:await Task.Run(()=>job.Run(secret));
  if(aborted)return;
  if(recording)throw new Exception("Recording ended early. Please try again.");
- if(!test&&(job.loud<6||string.IsNullOrWhiteSpace(text))){Warn("No clear speech. Nothing inserted.");return;}
+ if(!test&&(job.loud<6||string.IsNullOrWhiteSpace(text))){SetStatus("Ready");return;}
  last=text;
  if(aborted||string.IsNullOrWhiteSpace(last))return;
  for(int i=0;i<20&&Native.Modified();i++)await Task.Delay(50);

@@ -4,6 +4,8 @@
 
 Relay types French and English dictation into the active window. Tap Right Ctrl on Windows or Right Option on Mac to start and stop. You can switch languages mid-sentence.
 
+If Relay hears too little speech or receives an empty transcript, it returns to idle without inserting text or showing an alert. **Copy Last** keeps the previous transcript.
+
 ## macOS 13 or later
 
 [Download the Mac app](https://github.com/isleepforyou/Relay/releases/latest/download/Relay-macOS.zip) for Apple silicon. Unzip it, drag Relay.app to Applications and open it. This app has an ad hoc signature and no Apple notarization. If Gatekeeper blocks opening, review [Apple’s instructions](https://support.apple.com/en-us/102445) and verify the archive against SHA256SUMS.txt before deciding whether to trust it.
