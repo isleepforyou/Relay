@@ -575,7 +575,6 @@ final class App: NSObject, NSApplicationDelegate {
     }
 }
 
-@MainActor
 func checkShortcuts() {
     var idle = Segments()
     for _ in 0..<1199 { _ = idle.add(3200,silent:true) }
@@ -584,7 +583,6 @@ func checkShortcuts() {
     precondition(!idle.abandoned)
     for _ in 0..<1200 { _ = idle.add(3200,silent:true) }
     precondition(idle.abandoned)
-    precondition(App.badge("Ready",nil) != nil && App.badge("Recording",.systemRed) != nil)
     var parts = Segments()
     for _ in 0..<3000 { _ = parts.add(3200) }
     precondition(Segments.limit > 300 && parts.pending == 10 && !parts.end())
@@ -644,7 +642,12 @@ enum RelayMain {
             RunLoop.main.run()
             exit(1)
         }
-        if CommandLine.arguments.contains("--check") { checkShortcuts(); try! Release.test(); return }
+        if CommandLine.arguments.contains("--check") {
+            checkShortcuts()
+            precondition(App.badge("Ready",nil) != nil && App.badge("Recording",.systemRed) != nil)
+            try! Release.test()
+            return
+        }
         if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--verify-update" {
             try! Release.verifyPublished(URL(fileURLWithPath:CommandLine.arguments[2]))
             return
