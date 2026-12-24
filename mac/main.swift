@@ -64,12 +64,16 @@ func clean(_ text: String) -> String {
 
 struct Segments {
     static let limit = 600
+    static let quietLimit = 120
     var bytes = 0
+    var silence = 0
+    var abandoned: Bool { silence >= Self.quietLimit*32000 }
     var quiet = 0
     var pending = 0
     mutating func add(_ size: Int, silent: Bool = false) -> Bool {
         bytes += size
         quiet = silent ? quiet + size : 0
+        silence = silent ? silence + size : 0
         if bytes < 30*32000 && (bytes < 18*32000 || quiet < 6400) { return false }
         return end()
     }
@@ -84,12 +88,13 @@ struct Segments {
 final class Stream {
     var timeout: Timer?
     var segments = Segments()
-    let engine = AVAudioEngine()
+    var engine: AVAudioEngine?
+    var observer: NSObjectProtocol?
     let socket: URLSessionWebSocketTask
     var active = 0
     var ended = false
-    var installed = false
     var text = [String]()
+    var abandoned: (() -> Void)?
     var done: ((Result<String,Error>) -> Void)?
     init(_ key: String, cleanup: Bool) {
         let url = URL(string:"wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=scribe_v3_live&audio_format=pcm_16000&multilang_mode=true&commit_strategy=manual" + (cleanup ? "&no_verbatim=true" : ""))!
@@ -98,13 +103,21 @@ final class Stream {
         socket = URLSession.shared.webSocketTask(with:request)
     }
     func start() throws {
+        try openMic()
+        socket.resume()
+        receive()
+    }
+    // A fresh engine picks up the current default microphone and its format.
+    func openMic() throws {
+        let engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus:0)
         guard format.sampleRate > 0, format.channelCount > 0,
               let pcm = AVAudioFormat(commonFormat:.pcmFormatInt16,sampleRate:16000,channels:1,interleaved:false),
               let converter = AVAudioConverter(from:format,to:pcm) else { throw Failure("Check the default microphone.") }
         var scratch: AVAudioPCMBuffer?
-        input.installTap(onBus:0,bufferSize:2048,format:format) { [weak self] buffer,_ in
+        // 100 ms is the shortest supported tap. Fewer packets mean fewer CPU and Wi-Fi wakeups.
+        input.installTap(onBus:0,bufferSize:AVAudioFrameCount(format.sampleRate/10),format:format) { [weak self] buffer,_ in
             let size = AVAudioFrameCount(ceil(Double(buffer.frameLength)*16000/format.sampleRate)) + 32
             if (scratch?.frameCapacity ?? 0) < size {
                 scratch = AVAudioPCMBuffer(pcmFormat:pcm,frameCapacity:size)
@@ -132,12 +145,28 @@ final class Stream {
                 guard let self = self, !self.ended else { return }
                 if loud { self.active += count }
                 self.send(data,self.segments.add(data.count,silent: !loud))
+                if self.segments.abandoned { self.abandoned?() }
             }
         }
-        installed = true
-        socket.resume()
-        receive()
+        self.engine = engine
+        observer = NotificationCenter.default.addObserver(forName:.AVAudioEngineConfigurationChange,object:engine,queue:nil) { [weak self, weak engine] _ in
+            // Never rebuild the engine on its own notification thread.
+            DispatchQueue.main.async {
+                guard let self = self, let engine = engine, self.engine === engine, !engine.isRunning else { return }
+                self.restartMic(8)
+            }
+        }
         try engine.start()
+    }
+    // Connecting or removing a headset stops the engine. The new device can need a moment to settle.
+    func restartMic(_ attempts: Int) {
+        guard !ended else { return }
+        stopMic()
+        do { try openMic() } catch {
+            stopMic()
+            guard attempts > 0 else { finish(.failure(error)); return }
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.25) { [weak self] in self?.restartMic(attempts-1) }
+        }
     }
     private static let header = Data(#"{"message_type":"input_audio_chunk","sample_rate":16000,"audio_base_64":""#.utf8)
     private static let more = Data(#"","commit":false}"#.utf8)
@@ -182,9 +211,17 @@ final class Stream {
         }
     }
     func stopMic() {
-        if installed { engine.stop(); engine.inputNode.removeTap(onBus:0); installed = false }
+        if let observer = observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        if let engine = engine { engine.stop(); engine.inputNode.removeTap(onBus:0) }
+        engine = nil
     }
     func stop() {
+        // The tap holds up to 100 ms of speech. Let it arrive so the last word is not clipped.
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.2) { [weak self] in self?.complete() }
+    }
+    func complete() {
+        guard !ended else { return }
         ended = true
         stopMic()
         if active < 1920 { finish(.success("")); return }
@@ -239,6 +276,7 @@ final class App: NSObject, NSApplicationDelegate {
     let item = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
     var monitor: Any?
     var deadline: Timer?
+    var activity: NSObjectProtocol?
     var tap = Tap()
     var key = ""
     var practice = false
@@ -352,13 +390,35 @@ final class App: NSObject, NSApplicationDelegate {
     @objc func switched() {
         if active && NSWorkspace.shared.frontmostApplication?.processIdentifier != target { changed = true }
     }
+    @objc func sleeping() {
+        guard active else { return }
+        let partial = clean(stream?.text.joined(separator:" ") ?? "")
+        if !partial.isEmpty { last = partial }
+        cancel()
+        status.stringValue = "Dictation stopped when the Mac went to sleep. Copy Last has any completed segments."
+    }
     @objc func show() {
         NSApp.activate(ignoringOtherApps:true)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(api)
     }
+    static func badge(_ label:String,_ color:NSColor?) -> NSImage? {
+        guard let image = NSImage(systemSymbolName:color == nil ? "waveform" : "waveform.circle.fill",accessibilityDescription:label) else { return nil }
+        guard let color = color else { image.isTemplate = true; return image }
+        let tinted = image.withSymbolConfiguration(.init(paletteColors:[.white,color]))
+        tinted?.isTemplate = false
+        return tinted
+    }
+    // A compact icon stays visible beside a MacBook notch, where a wide title can be hidden.
+    func indicate(_ label:String,_ color:NSColor? = nil) {
+        let image = Self.badge(label,color)
+        item.button?.image = image
+        item.button?.title = image == nil ? label : ""
+        item.button?.toolTip = label
+        item.button?.setAccessibilityLabel(label)
+    }
     func ready() {
-        item.button?.title = "Relay"
+        indicate("Relay | Ready")
         status.stringValue = "Audio goes to ElevenLabs. Allow Accessibility for shortcuts and typing. Stops after 10 minutes."
     }
     @objc func save() {
@@ -409,6 +469,9 @@ final class App: NSObject, NSApplicationDelegate {
         deadline?.invalidate()
         deadline = nil
         NSWorkspace.shared.notificationCenter.removeObserver(self,name:NSWorkspace.didActivateApplicationNotification,object:nil)
+        NSWorkspace.shared.notificationCenter.removeObserver(self,name:NSWorkspace.willSleepNotification,object:nil)
+        if let activity = activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
         generation += 1
         stream?.done = nil
         stream?.finish(.failure(Failure("Cancelled")))
@@ -434,12 +497,19 @@ final class App: NSObject, NSApplicationDelegate {
         changed = false
         active = true
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(switched),name:NSWorkspace.didActivateApplicationNotification,object:nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(sleeping),name:NSWorkspace.willSleepNotification,object:nil)
+        // Prevent App Nap only while dictating. When idle, macOS can nap Relay freely.
+        activity = ProcessInfo.processInfo.beginActivity(options:.userInitiatedAllowingIdleSystemSleep,reason:"Dictation")
         generation += 1
         let id = generation
-        item.button?.title = "● Recording"
+        indicate("Relay | Recording",.systemRed)
         if !practice {
             let session = Stream(key,cleanup: !UserDefaults.standard.bool(forKey:"verbatim"))
             stream = session
+            session.abandoned = { [weak self] in
+                guard let self = self, self.generation == id else { return }
+                self.stop()
+            }
             session.done = { [weak self] result in
                 guard let self = self, self.generation == id else { return }
                 switch result {
@@ -466,11 +536,11 @@ final class App: NSObject, NSApplicationDelegate {
         RunLoop.main.add(timer,forMode:.common)
     }
     func stop() {
-        guard active else { return }
+        guard active && !busy else { return }
         deadline?.invalidate()
         deadline = nil
         busy = true
-        item.button?.title = "Relay…"
+        indicate("Relay | Processing",.systemOrange)
         if practice { deliver("Bonjour, ready to play ?",generation) } else { stream?.stop() }
     }
     func deliver(_ text:String,_ id:Int) {
@@ -505,7 +575,16 @@ final class App: NSObject, NSApplicationDelegate {
     }
 }
 
+@MainActor
 func checkShortcuts() {
+    var idle = Segments()
+    for _ in 0..<1199 { _ = idle.add(3200,silent:true) }
+    precondition(!idle.abandoned)
+    _ = idle.add(3200)
+    precondition(!idle.abandoned)
+    for _ in 0..<1200 { _ = idle.add(3200,silent:true) }
+    precondition(idle.abandoned)
+    precondition(App.badge("Ready",nil) != nil && App.badge("Recording",.systemRed) != nil)
     var parts = Segments()
     for _ in 0..<3000 { _ = parts.add(3200) }
     precondition(Segments.limit > 300 && parts.pending == 10 && !parts.end())

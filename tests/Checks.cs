@@ -15,6 +15,13 @@ class Checks {
  for(int i=0;i<11;i++)segments.Received();
  Verify(segments.Pending==0,"all segments received");
  Verify(!segments.Add(18*32000)&&!segments.Add(3200,true)&&segments.Add(3200,true),"commit at a pause");
+ var idle=new Speech();
+ for(int i=0;i<1199;i++)idle.Feed(new byte[3200]);
+ Verify(!idle.Abandoned,"short silence keeps recording");
+ var voice=new byte[3200];for(int i=1;i<3200;i+=2)voice[i]=10;
+ idle.Feed(voice);Verify(!idle.Abandoned,"speech resets silence");
+ for(int i=0;i<1200;i++)idle.Feed(new byte[3200]);
+ Verify(idle.Abandoned,"two minutes of silence ends recording");
  var tap=new ControlTap();
  Verify(!tap.Update(true,false,false,1)&&tap.Update(true,true,false,110),"Right Ctrl tap");
  tap.Update(true,false,false,200);tap.Update(false,false,false,220);

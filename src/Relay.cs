@@ -93,7 +93,10 @@ class Speech {
  if(energy>320*110*110)count++;
  }return count;
  }
- public void Feed(byte[] b){audio.Add(b);}
+ public const int QuietLimitSeconds=120;
+ int silence;
+ public bool Abandoned {get{return silence>=QuietLimitSeconds*32000;}}
+ public void Feed(byte[] b){silence=Active(b)==0?silence+b.Length:0;audio.Add(b);}
  public static string Clean(string s){return System.Text.RegularExpressions.Regex.Replace(s,@"[\p{Cc}\p{Zl}\p{Zp}]+"," ").Trim();}
  public static string Packet(byte[] b,bool last){
  // Both variable values are JSON-safe: standard Base64 and a Boolean literal.
@@ -216,7 +219,7 @@ class Relay : Form {
  Capture mic;
  readonly System.Diagnostics.Stopwatch elapsed=new System.Diagnostics.Stopwatch();
  bool shortcutsReady;
- System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=40};
+ System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=100};
  static Color ink=Color.FromArgb(24,39,60),accent=Color.FromArgb(0,105,99);
  Label Line(string s,int y,int size,int height,bool bold){
  var l=new Label{Text=s,Left=26,Top=y,Width=464,Height=height,ForeColor=ink,Font=new Font("Segoe UI",size,bold?FontStyle.Bold:FontStyle.Regular)};
@@ -300,11 +303,16 @@ class Relay : Form {
  void Quit(){closing=true;Abort();tray.Visible=false;tray.Dispose();Close();}
  void Sound(int hz){if(tone)Task.Run(()=>{try{Console.Beep(hz,85);}catch{}});}
  bool Matches(){return target!=IntPtr.Zero&&Native.GetForegroundWindow()==target&&Native.Focus()==focus;}
+ // Keep finished sections when a recording ends unexpectedly.
+ void KeepPartial(){
+ string partial=string.Join(" ",job.parts.ToArray()).Trim();
+ if(partial!="")last=partial;
+ }
  void TickJob(){
  if(job==null)return;
  if(!Matches())changed=true;
- if(mic!=null)try{mic.Read(job.Feed,false);}catch(Exception ex){Abort();Warn(ex.Message);return;}
- if(recording&&elapsed.Elapsed.TotalSeconds>=Segments.LimitSeconds)Stop();
+ if(mic!=null)try{mic.Read(job.Feed,false);}catch(Exception ex){KeepPartial();Abort();Warn(ex.Message);return;}
+ if(recording&&(elapsed.Elapsed.TotalSeconds>=Segments.LimitSeconds||job.Abandoned))Stop();
  }
  bool recording;
  TaskCompletionSource<string> fake;
@@ -327,6 +335,8 @@ class Relay : Form {
  if(job==null&&!Visible&&!closing){closing=true;m.Result=new IntPtr(1);BeginInvoke(new Action(Quit));}
  return;
  }
+ // WM_POWERBROADCAST, PBT_APMSUSPEND. Never resume with an open microphone or a dead connection.
+ if(m.Msg==0x218&&m.WParam.ToInt64()==4&&recording){KeepPartial();Abort();SetStatus("Stopped when the PC went to sleep");}
  if(m.Msg==0xff&&tap!=null&&tap.Read(m.LParam))BeginInvoke(new Action(Toggle));
  base.WndProc(ref m);
  }
@@ -357,7 +367,7 @@ class Relay : Form {
  }catch(Exception ex){
  if(!aborted){
  string partial=string.Join(" ",job.parts).Trim();
- if(recording&&partial.Length>0){last=partial;Warn("Connection interrupted. Copy last has the completed speech segments.");}
+ if(partial.Length>0&&partial!=last){last=partial;Warn("Connection interrupted. Copy last has the completed speech segments.");}
  else Warn(ex is OperationCanceledException?"Timed out. Check network and API access.":ex is WebSocketException?"Scribe connection failed. Check network, model access, key and credits.":ex.Message);
  }}
  finally{

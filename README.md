@@ -6,6 +6,8 @@ Relay types French and English dictation into the active window. Tap Right Ctrl 
 
 If Relay hears too little speech or receives an empty transcript, it returns to idle without inserting text or showing an alert. **Copy Last** keeps the previous transcript.
 
+Recording ends by itself after two minutes without detectable speech and inserts what you said before then. If the computer goes to sleep, dictation stops and the microphone closes. Completed sections stay in Copy Last.
+
 ## macOS 13 or later
 
 [Download the Mac app](https://github.com/isleepforyou/Relay/releases/latest/download/Relay-macOS.zip) for Apple silicon. Unzip it, drag Relay.app to Applications and open it. This app has an ad hoc signature and no Apple notarization. If Gatekeeper blocks opening, review [Apple’s instructions](https://support.apple.com/en-us/102445) and verify the archive against SHA256SUMS.txt before deciding whether to trust it.
@@ -15,7 +17,7 @@ Copy your ElevenLabs key and click **Paste** or press **Command + V** in the sec
 Leave **Open in background at login** checked and click **Save and hide**. Allow Accessibility for shortcut detection and typing, then save again. Allow microphone access for live speech. If macOS requests approval, check System Settings → General → Login Items. After setup Relay starts in the menu bar with the shortcut ready. Open Settings from the Relay menu to change the login option. The microphone stays off until you start dictation.
 
 - Tap **Right Option** briefly to start, then again to finish.
-- Tap within 450 ms and release modifiers before insertion. The menu bar shows the recording mode. Try Notes first. Use Copy Last if an app ignores Unicode typing. Avoid sensitive fields. Focus checks cannot detect every field change.
+- Tap within 450 ms and release modifiers before insertion. The menu bar waveform turns red while recording and orange while processing. Try Notes first. Use Copy Last if an app ignores Unicode typing. Avoid sensitive fields. Focus checks cannot detect every field change.
 - Only live mode streams microphone audio to ElevenLabs. The 10-minute limit applies on both platforms.
 
 To build on a Mac with Xcode command line tools, run `bash mac/build.sh`. It builds for Apple silicon, checks the signature and runs offline tests.
@@ -30,7 +32,7 @@ If an update fails, the menu offers a retry. The [release page](https://github.c
 
 ### Battery and background use
 
-When idle, the Mac app listens for modifier changes. It checks input counters only on Right Option events to distinguish a tap from a shortcut. It runs no polling loop, opens no microphone and maintains no transcription connection between dictations. Recording uses a reusable conversion buffer. Relay cancels its recording deadline and response timer when their work ends.
+When idle, the Mac app listens for modifier changes. It checks input counters only on Right Option events to distinguish a tap from a shortcut. It runs no polling loop, opens no microphone and maintains no transcription connection between dictations. Recording uses a reusable conversion buffer and requests audio in 100 ms blocks to limit CPU and network wakeups. Relay asks macOS not to nap it only while you dictate. If you connect or remove a headset, recording continues with the new default microphone. Relay cancels its recording deadline and response timer when their work ends.
 
 The Mac build checks audio frame encoding against the previous encoder using 6,000 synthetic frames. In CI, it also runs a short idle CPU measurement without reading a key or starting a recording. These are diagnostic measurements, not estimates of battery life.
 

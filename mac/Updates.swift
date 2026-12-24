@@ -143,7 +143,7 @@ extension App {
             Task { @MainActor in self?.check(manual:false) }
         }
         timer.fireDate = Date(timeIntervalSinceNow:12)
-        timer.tolerance = 300
+        timer.tolerance = 3600
         updateTimer = timer
         RunLoop.main.add(timer,forMode:.common)
     }
